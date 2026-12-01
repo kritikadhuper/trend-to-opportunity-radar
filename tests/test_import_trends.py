@@ -13,12 +13,14 @@ FAKE_WATCHLIST = {
     "id": "FAKE-watchlist",
     "geography": "IN",
     "keywords": ["fake serum", "fake cream"],
+    "benchmark_keyword": "fake benchmark",
 }
 
 COMBINED = FIXTURES / "trends_FAKE-watchlist_combined_2026-12-01.csv"
 SINGLE_COMPLETE = FIXTURES / "trends_FAKE-watchlist_fake-serum_2026-12-15.csv"
 UNKNOWN_KEYWORD = FIXTURES / "trends_FAKE-watchlist_combined_2026-12-08.csv"
 MISMATCHED_SINGLE = FIXTURES / "trends_FAKE-watchlist_fake-serum_2026-12-22.csv"
+BENCHMARK = FIXTURES / "trends_FAKE-watchlist_fake-benchmark_2026-12-15.csv"
 
 
 def test_header_lines_are_skipped():
@@ -69,6 +71,13 @@ def test_bad_file_name_raises():
     # The name is checked before the file is opened, so this file doesn't need to exist.
     with pytest.raises(ValueError, match="Bad file name"):
         import_trends_file(FIXTURES / "FAKE_not_a_trends_file.csv", FAKE_WATCHLIST)
+
+
+def test_benchmark_keyword_is_allowed():
+    # "fake benchmark" is not in keywords, only in benchmark_keyword.
+    result = import_trends_file(BENCHMARK, FAKE_WATCHLIST)
+    assert {o.keyword for o in result.observations} == {"fake benchmark"}
+    assert len(result.observations) == 2
 
 
 def test_single_file_column_must_match_file_name():

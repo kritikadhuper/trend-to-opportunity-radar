@@ -72,6 +72,11 @@ accounts (Google Cloud Console, application dates) before committing.
   single-keyword download has more than 30% zero weeks.
   'travel skincare' was excluded (82% zero weeks, 1 Dec 2026) and
   replaced with azelaic acid.
+- Benchmark file (skin care, 1 Dec 2026) was extracted from a two-term
+  comparison download because the single-term export repeatedly included
+  'skincare'. 'skin care' holds the file's peak (100), so the column is
+  on its own scale. The original is kept in data/raw/benchmark/. Replace
+  it with a true single-term download at the next refresh.
 
 **Access:** The Google Trends download is **manual, not automated.** The
 CSV is downloaded by hand from the website and saved to `data/raw/`.

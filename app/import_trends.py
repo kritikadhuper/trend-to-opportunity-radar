@@ -78,6 +78,8 @@ def import_trends_file(path, watchlist):
 
     # 2. Check that every keyword column belongs here.
     allowed = [k.lower() for k in watchlist["keywords"]]
+    if watchlist.get("benchmark_keyword"):
+        allowed.append(watchlist["benchmark_keyword"].lower())
     keyword_of_column = {}
     for column in df.columns[1:]:  # first column is "Week"
         keyword = clean_column_keyword(column)

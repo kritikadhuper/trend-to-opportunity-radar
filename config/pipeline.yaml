@@ -1,0 +1,15 @@
+# Thresholds for trend metrics and labels (app/metrics.py).
+# Percentages are in percent (20 = 20%); "pts" are percentage points.
+
+recent_window_weeks: 12        # A = last N complete weeks, B = the N weeks before
+yoy_shift_weeks: 52            # C = A shifted back this many weeks
+min_history_weeks: 104         # fewer weeks -> insufficient_data
+max_zero_share: 0.30           # more zero weeks than this -> insufficient_data
+min_baseline_mean: 5           # mean_B or mean_C below this -> insufficient_data
+rising_yoy_pct: 20
+rising_excess_pts: 10
+declining_yoy_pct: -10
+seasonal_momentum_pct: 20
+seasonal_yoy_band_pct: 20
+seasonality_strength_min: 0.6
+losing_share_pts: -10
