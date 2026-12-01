@@ -1,0 +1,24 @@
+# YouTube search queries per watchlist keyword (scripts/discover_videos.py).
+# Queries containing "kaise" or "hindi" are searched with relevanceLanguage=hi.
+
+queries:
+  sunscreen:
+    - best sunscreen india
+    - sunscreen for oily skin india
+    - sunscreen kaise lagaye
+  niacinamide:
+    - niacinamide serum india review
+    - niacinamide serum kaise use kare
+    - niacinamide for pigmentation india
+  retinol:
+    - retinol serum india
+    - retinol kaise use kare
+    - retinol for beginners india
+  skin barrier:
+    - damaged skin barrier repair india
+    - skin barrier kaise repair kare
+    - skin barrier hindi
+  azelaic acid:
+    - azelaic acid india
+    - azelaic acid serum review india
+    - azelaic acid hindi
