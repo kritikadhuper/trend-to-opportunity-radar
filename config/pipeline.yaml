@@ -13,3 +13,4 @@ seasonal_momentum_pct: 20
 seasonal_yoy_band_pct: 20
 seasonality_strength_min: 0.6
 losing_share_pts: -10
+small_term_ratio: 0.10         # relative size vs anchor below this -> small_term flag

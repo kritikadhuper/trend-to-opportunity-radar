@@ -3,9 +3,9 @@
 Uses only Python's built-in sqlite3 module. Dates are stored as ISO text
 ("2026-11-22"), booleans as 0/1.
 
-trend_observations and snapshots are append-only: once a row is saved it
-is never changed or deleted. Triggers below make the database itself
-refuse any UPDATE or DELETE on those two tables.
+trend_observations, snapshots and trend_metrics are append-only: once a
+row is saved it is never changed or deleted. Triggers below make the
+database itself refuse any UPDATE or DELETE on those tables.
 """
 
 import sqlite3
@@ -66,6 +66,38 @@ CREATE TABLE IF NOT EXISTS rejected_rows (
     reason       TEXT NOT NULL
 );
 
+-- One row per keyword per metrics computation. The UNIQUE rule means the
+-- same inputs (snapshots) + same config can only be saved once.
+CREATE TABLE IF NOT EXISTS trend_metrics (
+    computed_at              TEXT NOT NULL,
+    snapshot_id              TEXT NOT NULL,
+    keyword                  TEXT NOT NULL,
+    benchmark_snapshot_id    TEXT,
+    combined_snapshot_id     TEXT,
+    config_sha256            TEXT NOT NULL,
+    window_A_start           TEXT,
+    window_A_end             TEXT,
+    window_B_start           TEXT,
+    window_B_end             TEXT,
+    window_C_start           TEXT,
+    window_C_end             TEXT,
+    mean_A                   REAL,
+    mean_B                   REAL,
+    mean_C                   REAL,
+    momentum_pct             REAL,
+    yoy_pct                  REAL,
+    benchmark_yoy_pct        REAL,
+    excess_growth_pts        REAL,
+    seasonality_strength     REAL,
+    zero_share               REAL,
+    weeks_available          INTEGER,
+    relative_size_vs_anchor  REAL,
+    label                    TEXT,
+    flags                    TEXT,
+    reason                   TEXT,
+    UNIQUE (snapshot_id, keyword, benchmark_snapshot_id, combined_snapshot_id, config_sha256)
+);
+
 -- Append-only: the database refuses to change or remove saved data.
 CREATE TRIGGER IF NOT EXISTS trend_observations_no_update
 BEFORE UPDATE ON trend_observations
@@ -82,6 +114,14 @@ BEGIN SELECT RAISE(ABORT, 'snapshots is append-only'); END;
 CREATE TRIGGER IF NOT EXISTS snapshots_no_delete
 BEFORE DELETE ON snapshots
 BEGIN SELECT RAISE(ABORT, 'snapshots is append-only'); END;
+
+CREATE TRIGGER IF NOT EXISTS trend_metrics_no_update
+BEFORE UPDATE ON trend_metrics
+BEGIN SELECT RAISE(ABORT, 'trend_metrics is append-only'); END;
+
+CREATE TRIGGER IF NOT EXISTS trend_metrics_no_delete
+BEFORE DELETE ON trend_metrics
+BEGIN SELECT RAISE(ABORT, 'trend_metrics is append-only'); END;
 """
 
 

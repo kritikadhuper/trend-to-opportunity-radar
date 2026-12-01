@@ -10,9 +10,11 @@ snapshot, so Google's per-download 0-100 scaling cancels out.
 """
 
 import sqlite3
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from statistics import StatisticsError, correlation, mean
+
+from app.db import connect
 
 
 def pct_change(new, old):
@@ -159,39 +161,157 @@ def latest_single_series(conn, keyword):
     return snapshot_id, [date.fromisoformat(w) for w, _ in rows], [v for _, v in rows]
 
 
+def latest_combined_snapshot(conn, watchlist_id):
+    """The newest combined snapshot for this watchlist, or None."""
+    row = conn.execute(
+        "SELECT snapshot_id FROM snapshots WHERE file_type = 'combined' AND watchlist_id = ?"
+        " ORDER BY download_date DESC, snapshot_id DESC LIMIT 1",
+        (watchlist_id,),
+    ).fetchone()
+    return row[0] if row else None
+
+
+def relative_sizes(rows, anchor, window):
+    """Size of each keyword compared with the anchor, inside ONE combined snapshot.
+
+    rows: (keyword, week_start, value) from one combined snapshot.
+    Returns {keyword: keyword mean / anchor mean} over the snapshot's last
+    `window` weeks. The anchor itself is 1.0. None if a keyword is missing
+    a week or the anchor's mean is 0.
+    """
+    value_of = {(k, w): v for k, w, v in rows}
+    last_weeks = sorted({w for _, w, _ in rows})[-window:]
+    keywords = {k for k, _, _ in rows}
+    if anchor not in keywords:
+        return {}
+
+    def window_mean(keyword):
+        if any((keyword, w) not in value_of for w in last_weeks):
+            return None
+        return mean(value_of[(keyword, w)] for w in last_weeks)
+
+    anchor_mean = window_mean(anchor)
+    sizes = {}
+    for keyword in keywords:
+        keyword_mean = window_mean(keyword)
+        sizes[keyword] = (keyword_mean / anchor_mean
+                          if keyword_mean is not None and anchor_mean else None)
+    return sizes
+
+
 def compute_watchlist_metrics(db_path, watchlist, cfg):
     """Metrics and labels for every keyword in the watchlist, plus the benchmark (unlabelled)."""
     benchmark = watchlist.get("benchmark_keyword")
     if not benchmark:
         raise ValueError(f"Watchlist '{watchlist['id']}' has no benchmark_keyword")
+    anchor = watchlist["anchor_keyword"].lower()
 
     # Read-only connection: this step never writes to the database.
     conn = sqlite3.connect(Path(db_path).resolve().as_uri() + "?mode=ro", uri=True)
     series = {}
     for keyword in [*watchlist["keywords"], benchmark]:
         series[keyword] = latest_single_series(conn, keyword.lower())
+    combined_id = latest_combined_snapshot(conn, watchlist["id"])
+    combined_rows = conn.execute(
+        "SELECT keyword, week_start, value FROM trend_observations WHERE snapshot_id = ?",
+        (combined_id,),
+    ).fetchall() if combined_id else []
     conn.close()
+
+    sizes = relative_sizes(combined_rows, anchor, cfg["recent_window_weeks"])
 
     bench_id, bench_weeks, bench_values = series[benchmark]
     if bench_id is None:
         raise ValueError(f"No single-file snapshot for benchmark '{benchmark}'")
     bench_metrics = compute_keyword_metrics(bench_weeks, bench_values, cfg)
     benchmark_yoy = bench_metrics["yoy_pct"]
+    shared = {"benchmark_snapshot_id": bench_id, "benchmark_yoy_pct": benchmark_yoy,
+              "combined_snapshot_id": combined_id}
 
     results = []
     for keyword in watchlist["keywords"]:
         snapshot_id, weeks, values = series[keyword]
         if snapshot_id is None:
-            results.append({"keyword": keyword, "snapshot_id": None, "is_benchmark": False,
-                            "label": "insufficient_data", "losing_share": False,
-                            "excess_growth_pts": None,
-                            "reason": "insufficient_data: no single-file snapshot"})
-            continue
-        metrics = compute_keyword_metrics(weeks, values, cfg)
-        results.append({"keyword": keyword, "snapshot_id": snapshot_id, "is_benchmark": False,
-                        **metrics, **label_keyword(metrics, benchmark_yoy, cfg)})
+            result = {"keyword": keyword, "snapshot_id": None, "is_benchmark": False,
+                      "label": "insufficient_data", "losing_share": False,
+                      "excess_growth_pts": None,
+                      "reason": "insufficient_data: no single-file snapshot"}
+        else:
+            metrics = compute_keyword_metrics(weeks, values, cfg)
+            result = {"keyword": keyword, "snapshot_id": snapshot_id, "is_benchmark": False,
+                      **metrics, **label_keyword(metrics, benchmark_yoy, cfg)}
+
+        # Flags sit on top of the label; they never change it.
+        size = sizes.get(keyword.lower())
+        flags = ["losing_share"] if result["losing_share"] else []
+        if size is not None and size < cfg["small_term_ratio"]:
+            flags.append("small_term")
+            result["reason"] += (f"; small_term: relative size {size:.3f}"
+                                 f" < {cfg['small_term_ratio']}")
+        results.append({**result, **shared, "relative_size_vs_anchor": size, "flags": flags})
 
     results.append({"keyword": benchmark, "snapshot_id": bench_id, "is_benchmark": True,
                     **bench_metrics, "label": None, "losing_share": None,
-                    "excess_growth_pts": None, "reason": "benchmark (not labelled)"})
+                    "excess_growth_pts": None, "reason": "benchmark (not labelled)",
+                    **shared, "relative_size_vs_anchor": sizes.get(benchmark.lower()),
+                    "flags": []})
     return results
+
+
+METRIC_COLUMNS = [
+    "computed_at", "snapshot_id", "keyword", "benchmark_snapshot_id", "combined_snapshot_id",
+    "config_sha256", "window_A_start", "window_A_end", "window_B_start", "window_B_end",
+    "window_C_start", "window_C_end", "mean_A", "mean_B", "mean_C", "momentum_pct", "yoy_pct",
+    "benchmark_yoy_pct", "excess_growth_pts", "seasonality_strength", "zero_share",
+    "weeks_available", "relative_size_vs_anchor", "label", "flags", "reason",
+]
+
+
+def metric_row(result, config_sha256, computed_at):
+    """Turn one result dict into a trend_metrics row (dates as ISO text)."""
+    row = {"computed_at": computed_at, "config_sha256": config_sha256,
+           "flags": ",".join(result.get("flags", []))}
+    for name in ("A", "B", "C"):
+        window = result.get(f"window_{name}")
+        row[f"window_{name}_start"] = window[0].isoformat() if window else None
+        row[f"window_{name}_end"] = window[1].isoformat() if window else None
+    for column in METRIC_COLUMNS:
+        if column not in row:
+            row[column] = result.get(column)
+    return [row[c] for c in METRIC_COLUMNS]
+
+
+def save_metrics(db_path, results, config_sha256, computed_at=None):
+    """Append results to trend_metrics; skip any row already saved with the same inputs.
+
+    "Same inputs" = same snapshot_id, keyword, benchmark_snapshot_id,
+    combined_snapshot_id and config_sha256 (the UNIQUE rule). Keywords with
+    no snapshot have nothing to save and are left out.
+    Returns {"inserted": n, "skipped": n}.
+    """
+    computed_at = computed_at or datetime.now(timezone.utc).isoformat(timespec="seconds")
+    conn = connect(db_path)
+    inserted = skipped = 0
+    with conn:  # one transaction for the whole batch
+        for result in results:
+            if result["snapshot_id"] is None:
+                continue
+            # "IS" (not "=") so that two missing (NULL) snapshot ids count as equal.
+            exists = conn.execute(
+                "SELECT 1 FROM trend_metrics WHERE snapshot_id = ? AND keyword = ?"
+                " AND benchmark_snapshot_id IS ? AND combined_snapshot_id IS ?"
+                " AND config_sha256 = ?",
+                (result["snapshot_id"], result["keyword"], result["benchmark_snapshot_id"],
+                 result["combined_snapshot_id"], config_sha256),
+            ).fetchone()
+            if exists:
+                skipped += 1
+                continue
+            conn.execute(
+                f"INSERT INTO trend_metrics ({', '.join(METRIC_COLUMNS)})"
+                f" VALUES ({', '.join('?' for _ in METRIC_COLUMNS)})",
+                metric_row(result, config_sha256, computed_at),
+            )
+            inserted += 1
+    conn.close()
+    return {"inserted": inserted, "skipped": skipped}
