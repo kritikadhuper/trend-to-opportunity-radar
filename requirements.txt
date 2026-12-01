@@ -1,0 +1,6 @@
+pandas
+pyyaml
+pydantic
+python-dotenv
+pytest
+requests

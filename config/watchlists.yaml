@@ -1,0 +1,15 @@
+
+watchlists:
+  - id: skincare-india
+    name: Indian D2C Skincare Pulse
+    geography: IN
+    timezone: Asia/Kolkata
+    cadence: weekly
+    keywords:
+      - sunscreen
+      - niacinamide
+      - retinol
+      - skin barrier
+      - azelaic acid
+    anchor_keyword: sunscreen
+    active: true
