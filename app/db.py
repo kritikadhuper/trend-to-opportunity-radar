@@ -4,8 +4,8 @@ Uses only Python's built-in sqlite3 module. Dates are stored as ISO text
 ("2026-11-22"), booleans as 0/1.
 
 trend_observations, snapshots, trend_metrics, youtube_comments,
-comment_themes, comment_skin_types, comment_brands and opportunity_scores
-are append-only: once a
+comment_themes, comment_skin_types, comment_brands, opportunity_scores
+and briefs are append-only: once a
 row is saved it is never changed or deleted. Triggers below make the
 database itself refuse any UPDATE or DELETE on those tables.
 """
@@ -212,7 +212,29 @@ CREATE TABLE IF NOT EXISTS opportunity_scores (
             feasibility_config_sha256)
 );
 
+-- LLM briefs. status 'validated' = passed every check in app/brief_validate.py;
+-- 'rejected' = still failing after the retry (errors saved, never rendered).
+CREATE TABLE IF NOT EXISTS briefs (
+    brief_id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    created_at       TEXT NOT NULL,
+    model            TEXT NOT NULL,
+    prompt_sha256    TEXT NOT NULL,
+    evidence_sha256  TEXT NOT NULL,
+    raw_response     TEXT,
+    parsed_json      TEXT,
+    status           TEXT NOT NULL CHECK (status IN ('validated', 'rejected')),
+    errors           TEXT NOT NULL
+);
+
 -- Append-only: the database refuses to change or remove saved data.
+CREATE TRIGGER IF NOT EXISTS briefs_no_update
+BEFORE UPDATE ON briefs
+BEGIN SELECT RAISE(ABORT, 'briefs is append-only'); END;
+
+CREATE TRIGGER IF NOT EXISTS briefs_no_delete
+BEFORE DELETE ON briefs
+BEGIN SELECT RAISE(ABORT, 'briefs is append-only'); END;
+
 CREATE TRIGGER IF NOT EXISTS opportunity_scores_no_update
 BEFORE UPDATE ON opportunity_scores
 BEGIN SELECT RAISE(ABORT, 'opportunity_scores is append-only'); END;

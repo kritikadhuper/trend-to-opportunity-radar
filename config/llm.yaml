@@ -1,0 +1,31 @@
+# LLM settings for the opportunity brief (app/brief.py).
+# The API key is NOT here: it is read from LLM_API_KEY in .env.
+
+provider: groq
+base_url: https://api.groq.com/openai/v1
+model: openai/gpt-oss-120b   # largest instruction model in GET /models (3 Dec 2026)
+temperature: 0.2
+reasoning_effort: low  # gpt-oss reasons privately first; that reasoning uses up max_tokens
+max_tokens: 3000       # 1800 cut the JSON off (finish_reason "length"); prompt ~3900 + 3000 < 8000/min
+max_retries: 1         # 1 retry with the validation errors, then reject
+retry_wait_seconds: 60 # wait for Groq's per-minute token limit to reset before a retry
+timeout_seconds: 60
+
+# Evidence pack size (keeps one attempt inside Groq's per-minute token limit).
+examples_per_theme: 2
+max_comments_per_keyword: 4
+
+# Plain-English names for themes (used in evidence descriptions and code-made headlines).
+# Kept here, not in themes.yaml, so the taxonomy fingerprint doesn't change.
+theme_plain_names:
+  greasy_feel: a greasy or sticky feel
+  white_cast: white cast
+  dry_feel: a dry feel
+  acne_breakouts: acne or breakouts
+  irritation: irritation or burning
+  price: price
+  tanning_pigmentation: tanning or pigmentation
+  recommendation_request: requests for product recommendations
+  how_to_use: how to use it
+  efficacy_doubt: doubts that it works
+  authenticity: fake or original products
