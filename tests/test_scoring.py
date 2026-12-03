@@ -25,6 +25,7 @@ FAKE_CFG = {
                    "comment_count_penalties": [{"below": 50, "penalty": 40},
                                                {"below": 150, "penalty": 20}],
                    "feasibility_missing_penalty": 10, "gap_null_penalty": 10,
+                   "small_brand_sample": {"below": 30, "penalty": 15},
                    "seasonal_penalty": 10, "insufficient_data_cap": 20},
     "report": {"top_themes": 3, "top_brands": 2, "examples_per_theme": 3},
 }
@@ -90,8 +91,10 @@ def test_all_null_gives_null_score():
 
 # ---- confidence ----
 
-def conf(label="rising", flags=(), comments=500, feas_missing=False, gap_null=False):
-    return confidence(label, list(flags), comments, feas_missing, gap_null, FAKE_CFG)
+def conf(label="rising", flags=(), comments=500, brand_comments=500, feas_missing=False,
+         gap_null=False):
+    return confidence(label, list(flags), comments, brand_comments, feas_missing, gap_null,
+                      FAKE_CFG)
 
 
 def test_confidence_starts_at_100():
@@ -106,6 +109,15 @@ def test_each_confidence_penalty():
     assert conf(feas_missing=True) == 90
     assert conf(gap_null=True) == 90
     assert conf(label="seasonal") == 90
+
+
+def test_small_brand_sample_penalty():
+    assert conf(brand_comments=10) == 85
+    assert conf(brand_comments=29) == 85
+    assert conf(brand_comments=30) == 100
+    # Below 10 the gap score is null: only the gap-null penalty applies.
+    assert conf(brand_comments=9, gap_null=True) == 90
+    assert conf(brand_comments=0, gap_null=True) == 90
 
 
 def test_insufficient_data_caps_confidence():
@@ -159,9 +171,11 @@ def db(tmp_path):
 def test_score_uses_latest_metrics_and_given_taxonomy_only(db):
     [r] = score_opportunities(db, [KW], FAKE_CFG, NEW_SHA, {KW: 3})
 
-    row = sqlite3.connect(db).execute(
-        "SELECT rowid FROM trend_metrics WHERE label = 'rising'").fetchone()
-    assert r["trend_metrics_id"] == row[0]                    # newer metrics row
+    # The newer metrics row, referenced by its unique key (no rowid).
+    newer_key = {"snapshot_id": "FAKE-snap", "keyword": KW, "benchmark_snapshot_id": None,
+                 "combined_snapshot_id": None, "config_sha256": "FAKEcfg-2026-12-01T00:00:00+00:00"}
+    assert r["trend_metrics_key"] == newer_key
+    assert r["evidence"]["trend_metrics_key"] == newer_key
     assert r["trend_score"] == pytest.approx(0.7 * 100 + 0.3 * 50)
     assert r["comments"] == 12                                # low-signal excluded
     assert r["complaint_share"] == pytest.approx(6 / 12)      # new taxonomy only, not 12/12
@@ -172,7 +186,7 @@ def test_score_uses_latest_metrics_and_given_taxonomy_only(db):
     assert r["feasibility_score"] == 50
     assert r["final_score"] == pytest.approx(
         0.3 * 85 + 0.3 * 100 + 0.2 * (0.4 / 0.6 * 100) + 0.2 * 50)
-    assert r["confidence"] == 60                              # 12 comments < 50 -> -40
+    assert r["confidence"] == 45          # -40 (12 comments < 50), -15 (10 brand comments < 30)
     assert r["dropped_components"] == []
     assert r["top_themes"] == [{"theme": "price", "count": 6, "share": 0.5}]
     assert r["top_brands"] == [{"brand": "FAKEbrand", "count": 10}]
@@ -183,7 +197,7 @@ def test_score_uses_latest_metrics_and_given_taxonomy_only(db):
 def test_missing_feasibility_is_dropped_with_penalty(db):
     [r] = score_opportunities(db, [KW], FAKE_CFG, NEW_SHA, {KW: None})
     assert r["dropped_components"] == ["feasibility"]
-    assert r["confidence"] == 50                              # -40 comments, -10 feasibility
+    assert r["confidence"] == 35          # -40 comments, -15 brand sample, -10 feasibility
 
 
 def test_unknown_taxonomy_is_refused(db):
@@ -200,8 +214,10 @@ def test_rerun_adds_zero(db):
     assert save_scores(db, results, NEW_SHA, "FAKEscoring", "FAKEfeas-v2") == 1
 
     saved = sqlite3.connect(db).execute(
-        "SELECT dropped_components_json, evidence_json FROM opportunity_scores").fetchone()
+        "SELECT dropped_components_json, evidence_json, trend_metrics_key_json"
+        " FROM opportunity_scores").fetchone()
     assert json.loads(saved[0]) == []
+    assert json.loads(saved[2])["config_sha256"] == "FAKEcfg-2026-12-01T00:00:00+00:00"
     assert json.loads(saved[1])["theme_examples"]["price"] == ["FAKEc05", "FAKEc04", "FAKEc03"]
 
 

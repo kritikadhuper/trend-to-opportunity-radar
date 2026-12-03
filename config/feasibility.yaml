@@ -1,11 +1,9 @@
-# Feasibility of acting on each keyword: analyst rating 1-5
-# (1 = very hard for a D2C brand to act on, 5 = very easy).
-# null = not rated yet -> the feasibility component is dropped and
-# confidence is reduced. Fill these in by hand.
+# Analyst assumptions (Kritika, 3 Dec 2026): ease for an Indian D2C brand to launch. 1 = hard, 5 = easy.
+# null = not rated -> the feasibility component is dropped and confidence is reduced.
 
 ratings:
-  sunscreen: null
-  niacinamide: null
-  retinol: null
-  skin barrier: null
-  azelaic acid: null
+  niacinamide: 5     # simple stable formulation, many contract manufacturers
+  sunscreen: 4       # mature manufacturing, SPF testing adds cost
+  skin barrier: 4    # standard ceramide formulations
+  retinol: 3         # unstable, needs careful packaging, irritation risk
+  azelaic acid: 3    # harder to formulate elegantly at effective strengths

@@ -181,10 +181,12 @@ CREATE TABLE IF NOT EXISTS comment_brands (
 
 -- One opportunity score per keyword per combination of inputs. The UNIQUE
 -- rule means the same inputs + same configs can only be saved once.
--- *_json columns hold JSON text.
+-- *_json columns hold JSON text. trend_metrics_key_json is the trend_metrics
+-- row's own unique key (snapshot_id, keyword, benchmark_snapshot_id,
+-- combined_snapshot_id, config_sha256), which never changes, unlike rowid.
 CREATE TABLE IF NOT EXISTS opportunity_scores (
     keyword                    TEXT NOT NULL,
-    trend_metrics_id           INTEGER NOT NULL,
+    trend_metrics_key_json     TEXT NOT NULL,
     taxonomy_sha256            TEXT NOT NULL,
     scoring_config_sha256      TEXT NOT NULL,
     feasibility_config_sha256  TEXT NOT NULL,
@@ -206,7 +208,7 @@ CREATE TABLE IF NOT EXISTS opportunity_scores (
     top_themes_json            TEXT NOT NULL,
     top_brands_json            TEXT NOT NULL,
     evidence_json              TEXT NOT NULL,
-    UNIQUE (keyword, trend_metrics_id, taxonomy_sha256, scoring_config_sha256,
+    UNIQUE (keyword, trend_metrics_key_json, taxonomy_sha256, scoring_config_sha256,
             feasibility_config_sha256)
 );
 

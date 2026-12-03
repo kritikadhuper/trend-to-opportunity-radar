@@ -9,7 +9,7 @@ weights:
 
 trend:
   excess_growth_weight: 0.7
-  excess_growth_range: [-100, 100]   # excess_growth_pts
+  excess_growth_range: [-150, 150]   # excess_growth_pts
   momentum_weight: 0.3
   momentum_range: [-50, 50]          # momentum_pct
 
@@ -45,6 +45,7 @@ confidence:
     - {below: 150, penalty: 20}
   feasibility_missing_penalty: 10
   gap_null_penalty: 10
+  small_brand_sample: {below: 30, penalty: 15}   # fewer brand-mentioning comments -> penalty
   seasonal_penalty: 10
   insufficient_data_cap: 20
 

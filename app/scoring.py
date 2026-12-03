@@ -76,7 +76,7 @@ def combine(components, weights):
     return score, dropped
 
 
-def confidence(label, flags, comments, feasibility_missing, gap_null, cfg):
+def confidence(label, flags, comments, brand_comments, feasibility_missing, gap_null, cfg):
     c = cfg["confidence"]
     value = c["start"]
     if "small_term" in flags:
@@ -88,6 +88,10 @@ def confidence(label, flags, comments, feasibility_missing, gap_null, cfg):
         value -= c["feasibility_missing_penalty"]
     if gap_null:
         value -= c["gap_null_penalty"]
+    # Only when the gap score was calculated (10-29 brand comments); below 10
+    # the gap is null and gap_null_penalty already covers it.
+    if not gap_null and brand_comments < c["small_brand_sample"]["below"]:
+        value -= c["small_brand_sample"]["penalty"]
     if label == "seasonal":
         value -= c["seasonal_penalty"]
     if label == "insufficient_data":
@@ -97,15 +101,23 @@ def confidence(label, flags, comments, feasibility_missing, gap_null, cfg):
 
 # ---- reading inputs from the database ----
 
+TREND_KEY_COLUMNS = ["snapshot_id", "keyword", "benchmark_snapshot_id",
+                     "combined_snapshot_id", "config_sha256"]
+
+
 def latest_trend_metrics(conn, keyword):
-    """The newest trend_metrics row for a keyword (by computed_at), or None."""
+    """The newest trend_metrics row for a keyword (by computed_at), or None.
+    The row is identified by its own unique key, never by rowid (rowids can
+    be renumbered when SQLite compacts the database)."""
     row = conn.execute(
-        "SELECT rowid, excess_growth_pts, momentum_pct, label, flags FROM trend_metrics"
-        " WHERE keyword = ? ORDER BY computed_at DESC, rowid DESC LIMIT 1", (keyword,)).fetchone()
+        f"SELECT {', '.join(TREND_KEY_COLUMNS)}, excess_growth_pts, momentum_pct, label, flags"
+        " FROM trend_metrics WHERE keyword = ?"
+        " ORDER BY computed_at DESC, config_sha256 DESC LIMIT 1", (keyword,)).fetchone()
     if row is None:
         return None
-    rowid, excess, momentum, label, flags = row
-    return {"id": rowid, "excess_growth_pts": excess, "momentum_pct": momentum,
+    key = dict(zip(TREND_KEY_COLUMNS, row[:5]))
+    excess, momentum, label, flags = row[5:]
+    return {"key": key, "excess_growth_pts": excess, "momentum_pct": momentum,
             "label": label, "flags": [f for f in (flags or "").split(",") if f]}
 
 
@@ -177,12 +189,12 @@ def score_keyword(conn, keyword, cfg, taxonomy_sha256, feasibility_rating):
         "feasibility": feasibility_score(feasibility_rating, cfg),
     }
     final, dropped = combine(components, cfg["weights"])
-    conf = confidence(trend["label"], trend["flags"], ev["comments"],
+    conf = confidence(trend["label"], trend["flags"], ev["comments"], ev["brand_comments"],
                       components["feasibility"] is None, components["competitive_gap"] is None,
                       cfg)
     return {
         "keyword": keyword,
-        "trend_metrics_id": trend["id"],
+        "trend_metrics_key": trend["key"],
         "label": trend["label"],
         "flags": trend["flags"],
         "comments": ev["comments"],
@@ -196,7 +208,7 @@ def score_keyword(conn, keyword, cfg, taxonomy_sha256, feasibility_rating):
         "dropped_components": dropped,
         "top_themes": ev["top_themes"],
         "top_brands": ev["top_brands"],
-        "evidence": {"trend_metrics_id": trend["id"], "theme_examples": ev["theme_examples"]},
+        "evidence": {"trend_metrics_key": trend["key"], "theme_examples": ev["theme_examples"]},
     }
 
 
@@ -227,14 +239,17 @@ def save_scores(db_path, results, taxonomy_sha256, scoring_sha256, feasibility_s
     with conn:
         before = conn.total_changes
         conn.executemany(
-            "INSERT OR IGNORE INTO opportunity_scores (keyword, trend_metrics_id, taxonomy_sha256,"
+            "INSERT OR IGNORE INTO opportunity_scores (keyword, trend_metrics_key_json, taxonomy_sha256,"
             " scoring_config_sha256, feasibility_config_sha256, computed_at, label, flags,"
             " comments, complaint_share, brand_comments, brand_complaint_share,"
             " feasibility_rating, trend_score, consumer_need_score, competitive_gap_score,"
             " feasibility_score, final_score, confidence, dropped_components_json,"
             " top_themes_json, top_brands_json, evidence_json)"
             " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            [(r["keyword"], r["trend_metrics_id"], taxonomy_sha256, scoring_sha256,
+            # sort_keys: the same key always gives exactly the same JSON text,
+            # so the UNIQUE rule recognises it on a re-run.
+            [(r["keyword"], json.dumps(r["trend_metrics_key"], sort_keys=True),
+              taxonomy_sha256, scoring_sha256,
               feasibility_sha256, computed_at, r["label"], ",".join(r["flags"]), r["comments"],
               r["complaint_share"], r["brand_comments"], r["brand_complaint_share"],
               r["feasibility_rating"], r["trend_score"], r["consumer_need_score"],
