@@ -19,6 +19,10 @@ class YouTubeAPIError(Exception):
     """A clean error that is safe to print."""
 
 
+class CommentsDisabledError(YouTubeAPIError):
+    """The video owner has turned comments off (API reason "commentsDisabled")."""
+
+
 class YouTubeClient:
     def __init__(self, api_key=None):
         if api_key is None:
@@ -44,9 +48,9 @@ class YouTubeClient:
             raise YouTubeAPIError(f"network error: {type(e).__name__}") from None
 
         if not response.ok:
-            raise YouTubeAPIError(
-                f"YouTube API error {response.status_code}: {error_reason(response)}"
-            ) from None
+            reason = error_reason(response)
+            error_class = CommentsDisabledError if reason == "commentsDisabled" else YouTubeAPIError
+            raise error_class(f"YouTube API error {response.status_code}: {reason}") from None
         return response.json()
 
     def search_video_ids(self, query, published_after, region_code="IN",
@@ -117,6 +121,44 @@ class YouTubeClient:
         })
         return [item["snippet"]["topLevelComment"]["snippet"]["textOriginal"]
                 for item in data.get("items", [])]
+
+    def get_comment_threads(self, video_id, max_pages, order="relevance"):
+        """commentThreads.list -> top-level comments, following nextPageToken
+        for at most max_pages pages (1 API call per page).
+
+        Each comment is a dict with ONLY: comment_id, video_id, published_at,
+        like_count, reply_count, text. Author name and channel fields are never
+        read. Raises CommentsDisabledError if the video has comments turned off.
+        """
+        comments = []
+        page_token = None
+        for _ in range(max_pages):
+            params = {
+                "part": "snippet",
+                "videoId": video_id,
+                "order": order,
+                "maxResults": 100,
+                "textFormat": "plainText",
+            }
+            if page_token:
+                params["pageToken"] = page_token
+            data = self._get("commentThreads", params)
+
+            for item in data.get("items", []):
+                top = item["snippet"]["topLevelComment"]["snippet"]
+                comments.append({
+                    "comment_id": item["id"],
+                    "video_id": video_id,
+                    "published_at": top["publishedAt"],
+                    "like_count": to_int(top.get("likeCount")),
+                    "reply_count": to_int(item["snippet"].get("totalReplyCount")),
+                    "text": top["textOriginal"],
+                })
+
+            page_token = data.get("nextPageToken")
+            if not page_token:  # no more pages
+                break
+        return comments
 
 
 def to_int(value):

@@ -3,7 +3,7 @@
 Uses only Python's built-in sqlite3 module. Dates are stored as ISO text
 ("2026-11-22"), booleans as 0/1.
 
-trend_observations, snapshots and trend_metrics are append-only: once a
+trend_observations, snapshots, trend_metrics and youtube_comments are append-only: once a
 row is saved it is never changed or deleted. Triggers below make the
 database itself refuse any UPDATE or DELETE on those tables.
 """
@@ -98,7 +98,60 @@ CREATE TABLE IF NOT EXISTS trend_metrics (
     UNIQUE (snapshot_id, keyword, benchmark_snapshot_id, combined_snapshot_id, config_sha256)
 );
 
+-- One row per comment per keyword. Only the PII-scrubbed text is stored;
+-- no author names or channel fields. The same video could serve two
+-- keywords, so the key is (comment_id, keyword).
+CREATE TABLE IF NOT EXISTS youtube_comments (
+    comment_id    TEXT NOT NULL,
+    keyword       TEXT NOT NULL,
+    video_id      TEXT NOT NULL,
+    audience      TEXT,
+    published_at  TEXT NOT NULL,
+    like_count    INTEGER,
+    reply_count   INTEGER,
+    text_clean    TEXT NOT NULL,
+    pii_removed   INTEGER NOT NULL,
+    low_signal    INTEGER NOT NULL,
+    fetched_at    TEXT NOT NULL,
+    run_id        INTEGER NOT NULL,
+    PRIMARY KEY (comment_id, keyword)
+);
+
+-- One row per collection run (e.g. one run of scripts/collect_comments.py).
+CREATE TABLE IF NOT EXISTS collection_runs (
+    run_id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    source                  TEXT NOT NULL,
+    started_at              TEXT NOT NULL,
+    finished_at             TEXT,
+    status                  TEXT NOT NULL
+                            CHECK (status IN ('running', 'success', 'partial', 'failed')),
+    videos_seen             INTEGER NOT NULL DEFAULT 0,
+    videos_collected        INTEGER NOT NULL DEFAULT 0,
+    videos_skipped          INTEGER NOT NULL DEFAULT 0,
+    videos_failed           INTEGER NOT NULL DEFAULT 0,
+    comments_fetched        INTEGER NOT NULL DEFAULT 0,
+    comments_new            INTEGER NOT NULL DEFAULT 0,
+    comments_already_stored INTEGER NOT NULL DEFAULT 0,
+    api_calls               INTEGER NOT NULL DEFAULT 0
+);
+
+-- One row per video per collection run.
+CREATE TABLE IF NOT EXISTS collection_run_items (
+    run_id   INTEGER NOT NULL,
+    item_id  TEXT NOT NULL,
+    status   TEXT NOT NULL CHECK (status IN ('collected', 'skipped', 'failed')),
+    message  TEXT
+);
+
 -- Append-only: the database refuses to change or remove saved data.
+CREATE TRIGGER IF NOT EXISTS youtube_comments_no_update
+BEFORE UPDATE ON youtube_comments
+BEGIN SELECT RAISE(ABORT, 'youtube_comments is append-only'); END;
+
+CREATE TRIGGER IF NOT EXISTS youtube_comments_no_delete
+BEFORE DELETE ON youtube_comments
+BEGIN SELECT RAISE(ABORT, 'youtube_comments is append-only'); END;
+
 CREATE TRIGGER IF NOT EXISTS trend_observations_no_update
 BEFORE UPDATE ON trend_observations
 BEGIN SELECT RAISE(ABORT, 'trend_observations is append-only'); END;

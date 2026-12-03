@@ -1,0 +1,16 @@
+# YouTube comment collection (app/collect_comments.py, app/comment_quality.py).
+# Kept separate from pipeline.yaml so changing these never changes the
+# config fingerprint that trend metrics are saved with.
+
+youtube_max_pages_per_video: 3   # 1 API unit per page, up to 100 comments per page
+youtube_comment_order: relevance
+max_low_signal_share: 0.6        # above this share of low-signal comments -> WARN
+low_signal_phrases:
+  - nice video
+  - thank you
+  - thanks mam
+  - thanks sir
+  - great info
+  - very helpful
+  - love it
+  - first
