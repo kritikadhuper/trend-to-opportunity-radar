@@ -4,7 +4,8 @@ Uses only Python's built-in sqlite3 module. Dates are stored as ISO text
 ("2026-11-22"), booleans as 0/1.
 
 trend_observations, snapshots, trend_metrics, youtube_comments,
-comment_themes, comment_skin_types and comment_brands are append-only: once a
+comment_themes, comment_skin_types, comment_brands and opportunity_scores
+are append-only: once a
 row is saved it is never changed or deleted. Triggers below make the
 database itself refuse any UPDATE or DELETE on those tables.
 """
@@ -178,7 +179,46 @@ CREATE TABLE IF NOT EXISTS comment_brands (
     PRIMARY KEY (comment_id, keyword, brand, taxonomy_sha256)
 );
 
+-- One opportunity score per keyword per combination of inputs. The UNIQUE
+-- rule means the same inputs + same configs can only be saved once.
+-- *_json columns hold JSON text.
+CREATE TABLE IF NOT EXISTS opportunity_scores (
+    keyword                    TEXT NOT NULL,
+    trend_metrics_id           INTEGER NOT NULL,
+    taxonomy_sha256            TEXT NOT NULL,
+    scoring_config_sha256      TEXT NOT NULL,
+    feasibility_config_sha256  TEXT NOT NULL,
+    computed_at                TEXT NOT NULL,
+    label                      TEXT,
+    flags                      TEXT,
+    comments                   INTEGER NOT NULL,
+    complaint_share            REAL,
+    brand_comments             INTEGER NOT NULL,
+    brand_complaint_share      REAL,
+    feasibility_rating         INTEGER,
+    trend_score                REAL,
+    consumer_need_score        REAL,
+    competitive_gap_score      REAL,
+    feasibility_score          REAL,
+    final_score                REAL,
+    confidence                 REAL NOT NULL,
+    dropped_components_json    TEXT NOT NULL,
+    top_themes_json            TEXT NOT NULL,
+    top_brands_json            TEXT NOT NULL,
+    evidence_json              TEXT NOT NULL,
+    UNIQUE (keyword, trend_metrics_id, taxonomy_sha256, scoring_config_sha256,
+            feasibility_config_sha256)
+);
+
 -- Append-only: the database refuses to change or remove saved data.
+CREATE TRIGGER IF NOT EXISTS opportunity_scores_no_update
+BEFORE UPDATE ON opportunity_scores
+BEGIN SELECT RAISE(ABORT, 'opportunity_scores is append-only'); END;
+
+CREATE TRIGGER IF NOT EXISTS opportunity_scores_no_delete
+BEFORE DELETE ON opportunity_scores
+BEGIN SELECT RAISE(ABORT, 'opportunity_scores is append-only'); END;
+
 CREATE TRIGGER IF NOT EXISTS comment_themes_no_update
 BEFORE UPDATE ON comment_themes
 BEGIN SELECT RAISE(ABORT, 'comment_themes is append-only'); END;

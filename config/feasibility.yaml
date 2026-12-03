@@ -1,0 +1,11 @@
+# Feasibility of acting on each keyword: analyst rating 1-5
+# (1 = very hard for a D2C brand to act on, 5 = very easy).
+# null = not rated yet -> the feasibility component is dropped and
+# confidence is reduced. Fill these in by hand.
+
+ratings:
+  sunscreen: null
+  niacinamide: null
+  retinol: null
+  skin barrier: null
+  azelaic acid: null

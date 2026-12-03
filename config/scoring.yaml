@@ -1,0 +1,54 @@
+# Opportunity scoring (app/scoring.py). Every number used in scoring lives here.
+# Ranges are [value that scores 0, value that scores 100]; results are clipped to 0-100.
+
+weights:
+  trend: 0.30
+  consumer_need: 0.30
+  competitive_gap: 0.20
+  feasibility: 0.20
+
+trend:
+  excess_growth_weight: 0.7
+  excess_growth_range: [-100, 100]   # excess_growth_pts
+  momentum_weight: 0.3
+  momentum_range: [-50, 50]          # momentum_pct
+
+consumer_need:
+  complaint_share_range: [0, 0.5]
+
+# Themes that count as a complaint / unmet need (from config/themes.yaml).
+complaint_themes:
+  - greasy_feel
+  - white_cast
+  - dry_feel
+  - acne_breakouts
+  - irritation
+  - price
+  - efficacy_doubt
+  - authenticity
+  - recommendation_request
+
+competitive_gap:
+  brand_complaint_share_range: [0, 0.6]
+  min_brand_comments: 10             # fewer brand-mentioning comments -> gap score is null
+
+feasibility:
+  min_rating: 1                      # ratings 1-5 from config/feasibility.yaml
+  max_rating: 5
+  points_per_rating_step: 25         # score = (rating - 1) x 25
+
+confidence:
+  start: 100
+  small_term_penalty: 25
+  comment_count_penalties:           # only the biggest matching penalty applies
+    - {below: 50, penalty: 40}
+    - {below: 150, penalty: 20}
+  feasibility_missing_penalty: 10
+  gap_null_penalty: 10
+  seasonal_penalty: 10
+  insufficient_data_cap: 20
+
+report:
+  top_themes: 3
+  top_brands: 2
+  examples_per_theme: 3
