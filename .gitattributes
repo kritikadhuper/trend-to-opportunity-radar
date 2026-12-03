@@ -1,0 +1,4 @@
+# Config files always use LF line endings, on every computer.
+# compute_metrics fingerprints config/pipeline.yaml byte by byte, so a
+# Windows CRLF checkout would change the hash without changing any setting.
+*.yaml text eol=lf
