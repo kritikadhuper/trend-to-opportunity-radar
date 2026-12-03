@@ -1,0 +1,43 @@
+# Theme taxonomy for tagging YouTube comments (app/themes.py).
+# Matching is case-insensitive and whole-word/phrase only:
+# "tan" matches "tan" but not "important" or "tanning" (tanning is its own term).
+# Changing this file changes taxonomy_sha256, so old and new tags never mix.
+
+# Skin type the commenter describes (saved to comment_skin_types).
+# These phrases are matched FIRST and then blanked out, so the words inside
+# them ("oily", "acne", ...) never count toward a complaint theme below.
+skin_types:
+  oily: [oily skin]
+  dry: [dry skin]
+  acne_prone: [acne prone, acne-prone]
+  sensitive: [sensitive skin]
+  combination: [combination skin]
+  normal: [normal skin]
+
+# Complaint / need themes (saved to comment_themes).
+themes:
+  greasy_feel: [greasy, sticky, chip chip, chipchipa, chipchipi, oily feel, oily finish, too oily, oily ho, oily lagta, oily lagti]
+  white_cast: [white cast, whitecast, white layer, safed]
+  dry_feel: [dryness, flaky, drying, rukhi, rukha, too dry, dry ho, dry lagta, dry lagti]
+  acne_breakouts: [acne, pimple, pimples, breakout, breakouts, broke me out, dane, daane, kil]
+  irritation: [burning, jalan, itching, khujli, redness, irritation, rash, sting, purging]
+  price: [expensive, costly, price, mahnga, mahngi, mehenga, mehengi, budget, sasta, affordable]
+  tanning_pigmentation: [tan, tanning, pigmentation, dark spots, dark spot, kala, kaali, dhabbe, dag]
+  recommendation_request: [which one, konsa, kaunsa, kaun sa, suggest, recommend, best for]
+  how_to_use: [how to use, kaise, kab, layering, kitna, apply, lagaye, lagana]
+  efficacy_doubt: [no result, no difference, not working, kaam nahi, fark nahi, waste, useless]
+  authenticity: [fake, duplicate, original, nakli]
+
+# Discovery brand list (BRANDS in scripts/discover_videos.py) plus common
+# misspellings seen in comments. Brand name -> terms to match.
+brands:
+  Minimalist: [minimalist]
+  Dot & Key: [dot & key, dot&key, dot and key, dot n key, dotandkey]
+  Plum: [plum]
+  Mamaearth: [mamaearth, mamaerth, mama earth]
+  WishCare: [wishcare]
+  Deconstruct: [deconstruct]
+  Re'equil: [re'equil, re’equil, reequil, re equil, requil, requill]
+  Foxtale: [foxtale, foxtail]
+  Lakme: [lakme, lakmé]
+  Pilgrim: [pilgrim, pilgrim's]

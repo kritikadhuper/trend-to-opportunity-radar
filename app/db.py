@@ -3,7 +3,8 @@
 Uses only Python's built-in sqlite3 module. Dates are stored as ISO text
 ("2026-11-22"), booleans as 0/1.
 
-trend_observations, snapshots, trend_metrics and youtube_comments are append-only: once a
+trend_observations, snapshots, trend_metrics, youtube_comments,
+comment_themes, comment_skin_types and comment_brands are append-only: once a
 row is saved it is never changed or deleted. Triggers below make the
 database itself refuse any UPDATE or DELETE on those tables.
 """
@@ -143,7 +144,65 @@ CREATE TABLE IF NOT EXISTS collection_run_items (
     message  TEXT
 );
 
+-- Theme tags for non-low-signal comments. One row per comment per theme.
+-- taxonomy_sha256 = fingerprint of config/themes.yaml used for tagging, so
+-- tags from different taxonomy versions are never mixed up.
+CREATE TABLE IF NOT EXISTS comment_themes (
+    comment_id       TEXT NOT NULL,
+    keyword          TEXT NOT NULL,
+    theme            TEXT NOT NULL,
+    matched_term     TEXT NOT NULL,
+    taxonomy_sha256  TEXT NOT NULL,
+    tagged_at        TEXT NOT NULL,
+    PRIMARY KEY (comment_id, keyword, theme, taxonomy_sha256)
+);
+
+-- Skin type described in non-low-signal comments ("oily skin" -> oily).
+-- One row per comment per skin type.
+CREATE TABLE IF NOT EXISTS comment_skin_types (
+    comment_id       TEXT NOT NULL,
+    keyword          TEXT NOT NULL,
+    skin_type        TEXT NOT NULL,
+    matched_term     TEXT NOT NULL,
+    taxonomy_sha256  TEXT NOT NULL,
+    tagged_at        TEXT NOT NULL,
+    PRIMARY KEY (comment_id, keyword, skin_type, taxonomy_sha256)
+);
+
+-- Brand mentions in non-low-signal comments. One row per comment per brand.
+CREATE TABLE IF NOT EXISTS comment_brands (
+    comment_id       TEXT NOT NULL,
+    keyword          TEXT NOT NULL,
+    brand            TEXT NOT NULL,
+    taxonomy_sha256  TEXT NOT NULL,
+    PRIMARY KEY (comment_id, keyword, brand, taxonomy_sha256)
+);
+
 -- Append-only: the database refuses to change or remove saved data.
+CREATE TRIGGER IF NOT EXISTS comment_themes_no_update
+BEFORE UPDATE ON comment_themes
+BEGIN SELECT RAISE(ABORT, 'comment_themes is append-only'); END;
+
+CREATE TRIGGER IF NOT EXISTS comment_themes_no_delete
+BEFORE DELETE ON comment_themes
+BEGIN SELECT RAISE(ABORT, 'comment_themes is append-only'); END;
+
+CREATE TRIGGER IF NOT EXISTS comment_skin_types_no_update
+BEFORE UPDATE ON comment_skin_types
+BEGIN SELECT RAISE(ABORT, 'comment_skin_types is append-only'); END;
+
+CREATE TRIGGER IF NOT EXISTS comment_skin_types_no_delete
+BEFORE DELETE ON comment_skin_types
+BEGIN SELECT RAISE(ABORT, 'comment_skin_types is append-only'); END;
+
+CREATE TRIGGER IF NOT EXISTS comment_brands_no_update
+BEFORE UPDATE ON comment_brands
+BEGIN SELECT RAISE(ABORT, 'comment_brands is append-only'); END;
+
+CREATE TRIGGER IF NOT EXISTS comment_brands_no_delete
+BEFORE DELETE ON comment_brands
+BEGIN SELECT RAISE(ABORT, 'comment_brands is append-only'); END;
+
 CREATE TRIGGER IF NOT EXISTS youtube_comments_no_update
 BEFORE UPDATE ON youtube_comments
 BEGIN SELECT RAISE(ABORT, 'youtube_comments is append-only'); END;

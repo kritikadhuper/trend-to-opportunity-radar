@@ -17,5 +17,4 @@ I'm a beginner building this for my portfolio. I must be able to explain every l
 6. Don't say something works unless you ran it and showed me the output.
 7. Code calculates every number. Never hardcode a result.
 8. Ask before installing any package; add it to requirements.txt.
-9. After each change, explain in plain English: what changed, why, and how I'd explain it in an interview.
-10. Google Trends download is MANUAL. Never describe it as automated.
+9. Google Trends download is MANUAL. Never describe it as automated.
