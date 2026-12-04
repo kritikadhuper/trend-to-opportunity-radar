@@ -45,6 +45,7 @@ RAW_DIR = PROJECT_ROOT / "data" / "raw"
 LLM_CONFIG_PATH = PROJECT_ROOT / "config" / "llm.yaml"
 METRICS_DOC = PROJECT_ROOT / "docs" / "metrics.md"
 PIPELINE_CONFIG_PATH = PROJECT_ROOT / "config" / "pipeline.yaml"
+YOUTUBE_CONFIG_PATH = PROJECT_ROOT / "config" / "youtube.yaml"
 STALE_AFTER_DAYS = 9
 RECENT_RUNS = 5
 
@@ -175,10 +176,10 @@ def load_consumer_voice(db_path, keyword, taxonomy_sha, top_themes, n_examples=5
                             theme_examples(conn, taxonomy_sha, theme, n_examples, keyword)]
                     for theme in top_themes}
         sources = conn.execute(
-            "SELECT COUNT(DISTINCT video_id) FROM youtube_comments WHERE keyword = ?",
+            "SELECT COUNT(DISTINCT video_id) FROM comment_store WHERE keyword = ?",
             (keyword,)).fetchone()[0]
         audiences = sorted(a or "unknown" for (a,) in conn.execute(
-            "SELECT DISTINCT audience FROM youtube_comments WHERE keyword = ?", (keyword,)))
+            "SELECT DISTINCT audience FROM comment_store WHERE keyword = ?", (keyword,)))
     comments = report["comments"] if report else 0
 
     def shares(pairs, column):
@@ -230,8 +231,14 @@ def days_since(iso_text, today):
     return None if iso_text is None else (today - date.fromisoformat(iso_text[:10])).days
 
 
-def load_data_health(db_path, today):
-    """Recent runs of each kind and how fresh the data is."""
+def retention_days_from_config(path=YOUTUBE_CONFIG_PATH):
+    with open(path, encoding="utf-8") as f:
+        return yaml.safe_load(f)["retention_days"]
+
+
+def load_data_health(db_path, today, retention_days=None):
+    """Recent runs of each kind, how fresh the data is, and retention."""
+    retention_days = retention_days or retention_days_from_config()
     with closing(open_readonly(db_path)) as conn:
         def recent(sql):
             return pd.read_sql_query(sql, conn, params=(RECENT_RUNS,))
@@ -246,7 +253,11 @@ def load_data_health(db_path, today):
                         " ORDER BY brief_id DESC LIMIT ?")
         latest_week = conn.execute("SELECT MAX(week_start) FROM trend_observations").fetchone()[0]
         latest_download = conn.execute("SELECT MAX(download_date) FROM snapshots").fetchone()[0]
-        latest_fetch = conn.execute("SELECT MAX(fetched_at) FROM youtube_comments").fetchone()[0]
+        latest_fetch, oldest_seen = conn.execute(
+            "SELECT MAX(last_seen_at), MIN(last_seen_at) FROM comment_store").fetchone()
+        retention = (pd.read_sql_query(
+            "SELECT * FROM retention_log ORDER BY rowid DESC LIMIT 1", conn)
+            if table_exists(conn, "retention_log") else pd.DataFrame())
         files = trends_files(conn)
         pipeline = (pd.read_sql_query(
             "SELECT run_id, stage, status, message, started_at, finished_at FROM pipeline_runs"
@@ -262,6 +273,9 @@ def load_data_health(db_path, today):
         "latest_week": latest_week,
         "latest_download": latest_download, "download_age_days": download_age,
         "latest_fetch": latest_fetch, "fetch_age_days": days_since(latest_fetch, today),
+        # Oldest comment = the one refreshed longest ago (it is deleted after retention_days).
+        "oldest_comment_age_days": days_since(oldest_seen, today),
+        "retention_days": retention_days, "retention": retention,
         # The download date, not the latest week: the newest complete week
         # always starts 7-13 days before a download.
         "trends_stale": download_age is None or download_age > STALE_AFTER_DAYS,
@@ -454,6 +468,20 @@ def page_data_health(st, db_path):
         st.warning(f"Trends data is older than {STALE_AFTER_DAYS} days. Run the pipeline "
                    "(python -m scripts.run_pipeline, fetches through SerpApi when "
                    "trends_source: serpapi) or upload a manual download.")
+
+    st.subheader(f"YouTube retention ({h['retention_days']} days)")
+    age = h["oldest_comment_age_days"]
+    st.metric("Oldest comment (days since last refreshed)", "-" if age is None else age,
+              help="A comment not refreshed by a re-fetch for "
+                   f"{h['retention_days']} days is deleted by the retention stage.")
+    if age is not None and age > h["retention_days"]:
+        st.warning(f"Some comments are older than {h['retention_days']} days. "
+                   "Run the pipeline: its first stage (retention) deletes them.")
+    if h["retention"].empty:
+        st.caption("No retention run yet (first stage of python -m scripts.run_pipeline).")
+    else:
+        st.caption("Last retention run:")
+        st.dataframe(h["retention"], hide_index=True, width="stretch")
 
     st.subheader("Last pipeline run")
     if h["pipeline"].empty:

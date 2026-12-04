@@ -151,10 +151,10 @@ def db(tmp_path):
                 (computed_at, KW, f"FAKEcfg-{computed_at}", excess, label))
         for i in range(13):
             conn.execute(
-                "INSERT INTO youtube_comments (comment_id, keyword, video_id, audience,"
+                "INSERT INTO comment_store (comment_id, keyword, video_id, audience,"
                 " published_at, like_count, reply_count, text_clean, pii_removed, low_signal,"
-                " fetched_at, run_id) VALUES (?, ?, 'FAKEvid', 'india', '2026-11-01', ?, 0,"
-                " 'FAKE text', 0, ?, '2026-12-01', 1)",
+                " first_seen_at, last_seen_at, run_id) VALUES (?, ?, 'FAKEvid', 'india',"
+                " '2026-11-01', ?, 0, 'FAKE text', 0, ?, '2026-12-01', '2026-12-01', 1)",
                 (f"FAKEc{i:02d}", KW, i, int(i == 12)))
         theme_rows = [(f"FAKEc{i:02d}", KW, "price", "mahnga", NEW_SHA, "2026-12-01")
                       for i in range(6)]

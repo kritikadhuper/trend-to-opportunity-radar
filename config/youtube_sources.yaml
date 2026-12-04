@@ -2,31 +2,31 @@
 # Filled in BY HAND from data/youtube/candidates_<date>.csv.
 # Add video IDs as list items, e.g.:
 #   sunscreen:
-#     - {id: "abc123XYZ00", audience: india, reason: "Channel name, india_signal 40%, brand_only 5%, 120 comments"}
+#     - {id: "abc123XYZ00", audience: india, reason: "india_signal 40%, brand_only 5%, 120 comments"}
 
 videos:
   sunscreen:
-    - {id: "v7m9QtCWIPg", audience: india, reason: "Rohit Sachdeva, india_signal 75%, brand_only 5%, 275 comments"}
-    - {id: "_C3-t5ujsMA", audience: india, reason: "ZolieSkinClinic, india_signal 50%, brand_only 15%, 63 comments"}
-    - {id: "8Ozt91KbVV4", audience: india, reason: "Chetali Chadha, india_signal 40%, brand_only 30%, 175 comments"}
-    - {id: "y5wS5T46m48", audience: india, reason: "Stay Beautiful with Meenakshi Khanna, india_signal 30%, brand_only 10%, 64 comments"}
+    - {id: "v7m9QtCWIPg", audience: india, reason: "india_signal 75%, brand_only 5%, 275 comments"}
+    - {id: "_C3-t5ujsMA", audience: india, reason: "india_signal 50%, brand_only 15%, 63 comments"}
+    - {id: "8Ozt91KbVV4", audience: india, reason: "india_signal 40%, brand_only 30%, 175 comments"}
+    - {id: "y5wS5T46m48", audience: india, reason: "india_signal 30%, brand_only 10%, 64 comments"}
   # Only 3 sources: 5 passed all rules, 2 blocked by the per-channel cap (see discovery run 2026-12-01).
   niacinamide:
-    - {id: "Kk6ONsrHfCI", audience: india, reason: "Doctor Rajni, india_signal 70%, brand_only 0%, 194 comments"}
-    - {id: "vKlpuTE_3Kw", audience: india, reason: "ZolieSkinClinic, india_signal 45%, brand_only 5%, 107 comments"}
-    - {id: "SoKsykYJtBA", audience: india, reason: "HEAD 2 TOE, india_signal 30%, brand_only 5%, 187 comments"}
+    - {id: "Kk6ONsrHfCI", audience: india, reason: "india_signal 70%, brand_only 0%, 194 comments"}
+    - {id: "vKlpuTE_3Kw", audience: india, reason: "india_signal 45%, brand_only 5%, 107 comments"}
+    - {id: "SoKsykYJtBA", audience: india, reason: "india_signal 30%, brand_only 5%, 187 comments"}
   retinol:
-    - {id: "J_wW2VGS2-Q", audience: india, reason: "Facedecor, india_signal 35%, brand_only 5%, 72 comments"}
-    - {id: "EpcF05lwK0o", audience: india, reason: "Saloni Alok Jain🧿, india_signal 30%, brand_only 0%, 104 comments"}
-    - {id: "7kIHHaNbueU", audience: india, reason: "Chetali Chadha, india_signal 30%, brand_only 30%, 83 comments"}
-    - {id: "HBV8GMMw7cA", audience: india, reason: "Tarini Peshawaria, india_signal 25%, brand_only 25%, 70 comments"}
+    - {id: "J_wW2VGS2-Q", audience: india, reason: "india_signal 35%, brand_only 5%, 72 comments"}
+    - {id: "EpcF05lwK0o", audience: india, reason: "india_signal 30%, brand_only 0%, 104 comments"}
+    - {id: "7kIHHaNbueU", audience: india, reason: "india_signal 30%, brand_only 30%, 83 comments"}
+    - {id: "HBV8GMMw7cA", audience: india, reason: "india_signal 25%, brand_only 25%, 70 comments"}
   skin barrier:
-    - {id: "uLFUzhP43IY", audience: india, reason: "Himi Khandelwal, india_signal 45%, brand_only 45%, 329 comments"}
-    - {id: "Sa7Yc4Hg6BM", audience: india, reason: "Juvena Herbals (Skin & Hair Specialists), india_signal 40%, brand_only 0%, 482 comments"}
-    - {id: "DKP1yzHLb8E", audience: india, reason: "Sakshi Talks Skin, india_signal 40%, brand_only 0%, 307 comments"}
-    - {id: "SO5bqJowNBM", audience: india, reason: "Dr. Vijay Laxmi (Skin Care & Cure), india_signal 40%, brand_only 0%, 221 comments"}
+    - {id: "uLFUzhP43IY", audience: india, reason: "india_signal 45%, brand_only 45%, 329 comments"}
+    - {id: "Sa7Yc4Hg6BM", audience: india, reason: "india_signal 40%, brand_only 0%, 482 comments"}
+    - {id: "DKP1yzHLb8E", audience: india, reason: "india_signal 40%, brand_only 0%, 307 comments"}
+    - {id: "SO5bqJowNBM", audience: india, reason: "india_signal 40%, brand_only 0%, 221 comments"}
   azelaic acid:
-    - {id: "jNMIVOON7dI", audience: india, reason: "Doctor Rajni, india_signal 65%, brand_only 0%, 57 comments"}
-    - {id: "GrBglUNs8-k", audience: india, reason: "Skincare Tips With Neha, india_signal 60%, brand_only 0%, 240 comments"}
-    - {id: "BafuuRVdsqk", audience: india, reason: "Dr. Himanshu Grover, india_signal 45%, brand_only 0%, 69 comments"}
-    - {id: "VxV-dON3HQs", audience: india, reason: "Subhojit Bose, india_signal 30%, brand_only 20%, 288 comments"}
+    - {id: "jNMIVOON7dI", audience: india, reason: "india_signal 65%, brand_only 0%, 57 comments"}
+    - {id: "GrBglUNs8-k", audience: india, reason: "india_signal 60%, brand_only 0%, 240 comments"}
+    - {id: "BafuuRVdsqk", audience: india, reason: "india_signal 45%, brand_only 0%, 69 comments"}
+    - {id: "VxV-dON3HQs", audience: india, reason: "india_signal 30%, brand_only 20%, 288 comments"}

@@ -75,7 +75,7 @@ def tag_comments(db_path, taxonomy, taxonomy_sha256):
     compiled = {part: compile_terms(taxonomy[part]) for part in ("skin_types", "themes", "brands")}
     conn = connect(db_path)
     comments = conn.execute(
-        "SELECT comment_id, keyword, text_clean FROM youtube_comments WHERE low_signal = 0"
+        "SELECT comment_id, keyword, text_clean FROM comment_store WHERE low_signal = 0"
     ).fetchall()
 
     tagged_at = now_utc()
@@ -123,10 +123,10 @@ def keyword_report(conn, taxonomy_sha256):
 
     report = []
     keywords = [r[0] for r in conn.execute(
-        "SELECT DISTINCT keyword FROM youtube_comments ORDER BY keyword")]
+        "SELECT DISTINCT keyword FROM comment_store ORDER BY keyword")]
     for keyword in keywords:
         total = conn.execute(
-            "SELECT COUNT(*) FROM youtube_comments WHERE keyword = ? AND low_signal = 0",
+            "SELECT COUNT(*) FROM comment_store WHERE keyword = ? AND low_signal = 0",
             (keyword,)).fetchone()[0]
         tagged = conn.execute(
             "SELECT COUNT(DISTINCT comment_id) FROM comment_themes"
@@ -145,7 +145,7 @@ def keyword_report(conn, taxonomy_sha256):
 def theme_examples(conn, taxonomy_sha256, theme, limit, keyword=None):
     """Most-liked comments tagged with `theme`: [(keyword, matched_term, text_clean)]."""
     sql = ("SELECT t.keyword, t.matched_term, y.text_clean FROM comment_themes t"
-           " JOIN youtube_comments y ON y.comment_id = t.comment_id AND y.keyword = t.keyword"
+           " JOIN comment_store y ON y.comment_id = t.comment_id AND y.keyword = t.keyword"
            " WHERE t.theme = ? AND t.taxonomy_sha256 = ?")
     params = [theme, taxonomy_sha256]
     if keyword is not None:

@@ -5,7 +5,9 @@ Run from the project root:
   python -m scripts.run_pipeline                    # run every stage
   python -m scripts.run_pipeline --skip collect_comments --skip brief
 
-Stages run in order. If a stage fails, it is logged and the stages that do
+Stages run in order; the first, retention, deletes YouTube data older than
+retention_days (config/youtube.yaml) before anything new is collected.
+If a stage fails, it is logged and the stages that do
 NOT depend on it still run; stages that depend on it are marked
 "skipped: upstream failed" and never called, so a brief is never generated
 from failed scores. Each stage's result is saved in pipeline_runs.
@@ -23,20 +25,26 @@ from dotenv import load_dotenv
 
 from app.db import connect
 from app.run_import import now_utc
+from app.retention import run_retention
 from app.serpapi_trends import fetch_watchlist
+from app.themes import load_taxonomy
 from scripts import (collect_comments, compute_metrics, generate_brief, import_trends,
                      score_opportunities, tag_themes)
 from scripts.import_trends import (DEFAULT_DATABASE_URL, PROJECT_ROOT, WATCHLIST_ID,
                                    load_watchlist, sqlite_path_from_url)
 
 SOURCES_PATH = PROJECT_ROOT / "config" / "sources.yaml"
-RAW_DIR = PROJECT_ROOT / "data" / "raw"
+YOUTUBE_CONFIG_PATH = PROJECT_ROOT / "config" / "youtube.yaml"
+TAXONOMY_PATH = PROJECT_ROOT / "config" / "themes.yaml"
+DATA_DIR = PROJECT_ROOT / "data"
+RAW_DIR = DATA_DIR / "raw"
 
-STAGES = ["fetch_trends", "import", "compute_metrics", "collect_comments", "tag_themes",
+STAGES = ["retention", "fetch_trends", "import", "compute_metrics", "collect_comments", "tag_themes",
           "score", "brief"]
 # What each stage needs. import does not need fetch_trends: it imports
 # whatever is in data/raw/, so files from before a failed fetch still import.
 DEPENDS = {
+    "retention": [],
     "fetch_trends": [],
     "import": [],
     "compute_metrics": ["import"],
@@ -113,6 +121,19 @@ def latest(db_path, sql):
 def real_stages(db_path, sources_cfg):
     watchlist = load_watchlist(WATCHLIST_ID)
 
+    def retention():
+        with open(YOUTUBE_CONFIG_PATH, encoding="utf-8") as f:
+            days = yaml.safe_load(f)["retention_days"]
+        _, taxonomy_sha = load_taxonomy(TAXONOMY_PATH)
+        r = run_retention(db_path, DATA_DIR, days, taxonomy_sha)
+        message = (f"cutoff {r['cutoff'][:10]} ({days} days): {r['comments_deleted']} comments, "
+                   f"{r['theme_rows_deleted']} theme / {r['skin_type_rows_deleted']} skin-type / "
+                   f"{r['brand_rows_deleted']} brand rows, {r['files_deleted']} files deleted; "
+                   f"{r['briefs_redacted']} briefs redacted; "
+                   f"{r['aggregate_rows_saved']} aggregate rows saved")
+        print(message)
+        return message
+
     def fetch_trends():
         api_key = os.getenv("SERPAPI_API_KEY")
         if not api_key:
@@ -160,11 +181,13 @@ def real_stages(db_path, sources_cfg):
         return f"brief {brief_id} validated"
 
     return {
+        "retention": retention,
         "fetch_trends": fetch_trends,
         "import": import_stage,
         "compute_metrics": compute_metrics.main,
         "collect_comments": collect_stage,
-        "tag_themes": tag_themes.main,
+        # counts only: no example comments in the pipeline log
+        "tag_themes": lambda: tag_themes.main(show_examples=False),
         "score": score_opportunities.main,
         "brief": brief_stage,
     }

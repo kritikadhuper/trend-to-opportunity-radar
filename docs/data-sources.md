@@ -187,7 +187,51 @@ in `.env` as `YOUTUBE_API_KEY`. The key is never committed or printed.
   kept to a minimum.
 
 **Terms:** Uses the official API under the YouTube API Services Terms;
-commenter names are not stored.
+commenter names are not stored. Channel names and video titles are not
+kept in config either: `config/youtube_sources.yaml` holds only video ids,
+audience and signal numbers.
+
+**Retention (30-day policy, 23-day setting).** The YouTube API Services
+Developer Policies require stored API data to be refreshed or deleted
+within 30 days. `retention_days: 23` is set in `config/youtube.yaml`, and
+`retention` is the first stage of `scripts/run_pipeline.py`
+(`app/retention.py`).
+
+Why 23 and not 30: retention only runs when the pipeline runs, which is
+once a week. Something that passes the cutoff just after a run waits for
+the next run, up to 7 days later. So the longest anything is kept is
+`retention_days` + 7 days, and 23 + 7 = 30 stays within the policy. With
+30, it could be kept for up to 37 days. This only holds if the weekly runs
+actually happen: a skipped or late run (PC off on Monday) keeps data
+longer, until the next run.
+
+- **Refresh:** comment text and counts live in `comment_store`. Every
+  re-fetch updates the comment (scrubbed text, like and reply counts,
+  `last_seen_at`).
+- **Delete:** a comment not refreshed for 23 days is deleted, with its
+  theme, skin-type and brand tags. That happens when it was deleted on
+  YouTube, or no longer appears in the pages fetched.
+- **Kept without text:** before deleting, each run saves that week's theme
+  counts and shares and brand counts per keyword to `comment_aggregates`,
+  so the history survives without any comment text.
+- **Briefs:** briefs older than 23 days keep their claims and evidence IDs,
+  but `raw_response` and any quoted comment text are set to NULL. The
+  database allows no other change to a brief.
+- **Files:** retention deletes these when they are more than 23 days old
+  (by file modified time):
+  - `data/briefs/*.md` and `data/audit/*.csv` (comment excerpts)
+  - `data/logs/*.log`
+  - `data/youtube/candidates_*.csv` (video titles and channel names)
+  - `data/radar_backup_*.db` (database backups)
+- **Logs:** pipeline logs contain counts only, never comment text.
+- **Record:** every run is recorded in `retention_log`.
+- **Schedule:** the Windows task "TrendRadarWeekly"
+  (`scripts/schedule_windows.ps1`) runs the pipeline every Monday at
+  09:00 IST. So comments still in the fetched pages are refreshed weekly.
+  A comment that stops being refreshed is deleted at the first weekly run
+  after its 23 days, so at most 30 days after it was last refreshed. If
+  the pipeline is not run, nothing is refreshed or deleted. The Data health page shows the oldest comment's age and the
+  last retention run.
 
 **Access:** Automated, through Python scripts calling the API.
 Connection check: `scripts/check_youtube_api.py`.

@@ -2,6 +2,12 @@
 # Kept separate from pipeline.yaml so changing these never changes the
 # config fingerprint that trend metrics are saved with.
 
+# YouTube API Services Developer Policies: stored comment data must be
+# refreshed or deleted within 30 days (app/retention.py, first pipeline stage).
+# 23, not 30: the pipeline runs weekly, so deletion can come up to 7 days
+# after the cutoff. 23 + 7 = 30 keeps it within the policy.
+retention_days: 23
+
 youtube_max_pages_per_video: 3   # 1 API unit per page, up to 100 comments per page
 youtube_comment_order: relevance
 max_low_signal_share: 0.6        # above this share of low-signal comments -> WARN

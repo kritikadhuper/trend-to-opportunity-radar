@@ -127,7 +127,7 @@ def consumer_evidence(conn, keyword, taxonomy_sha256, cfg):
     marks = ",".join("?" * len(themes))
     sha = taxonomy_sha256
     comments = conn.execute(
-        "SELECT COUNT(*) FROM youtube_comments WHERE keyword = ? AND low_signal = 0",
+        "SELECT COUNT(*) FROM comment_store WHERE keyword = ? AND low_signal = 0",
         (keyword,)).fetchone()[0]
     with_complaint = conn.execute(
         f"SELECT COUNT(DISTINCT comment_id) FROM comment_themes"
@@ -157,7 +157,7 @@ def consumer_evidence(conn, keyword, taxonomy_sha256, cfg):
         (keyword, sha, report["top_brands"])).fetchall()]
     examples = {t["theme"]: [r[0] for r in conn.execute(
         "SELECT t.comment_id FROM comment_themes t"
-        " JOIN youtube_comments y ON y.comment_id = t.comment_id AND y.keyword = t.keyword"
+        " JOIN comment_store y ON y.comment_id = t.comment_id AND y.keyword = t.keyword"
         " WHERE t.keyword = ? AND t.theme = ? AND t.taxonomy_sha256 = ?"
         " ORDER BY y.like_count DESC, t.comment_id LIMIT ?",
         (keyword, t["theme"], sha, report["examples_per_theme"]))] for t in top_themes}

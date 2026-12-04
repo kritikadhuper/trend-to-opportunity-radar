@@ -12,7 +12,7 @@ import pytest
 from app.db import connect
 from app.themes import (compile_terms, keyword_report, load_taxonomy, match_groups,
                         tag_comments, tag_text)
-from scripts.tag_themes import write_audit_sample
+from scripts.tag_themes import print_report, write_audit_sample
 
 TAXONOMY_PATH = Path(__file__).resolve().parent.parent / "config" / "themes.yaml"
 TAXONOMY, SHA = load_taxonomy(TAXONOMY_PATH)
@@ -89,10 +89,11 @@ def db(tmp_path):
     conn = connect(path)
     with conn:
         conn.executemany(
-            "INSERT INTO youtube_comments (comment_id, keyword, video_id, audience, published_at,"
-            " like_count, reply_count, text_clean, pii_removed, low_signal, fetched_at, run_id)"
+            "INSERT INTO comment_store (comment_id, keyword, video_id, audience, published_at,"
+            " like_count, reply_count, text_clean, pii_removed, low_signal, first_seen_at,"
+            " last_seen_at, run_id)"
             " VALUES (?, 'fake serum', 'FAKEvid', 'india', '2026-11-01T00:00:00Z', 0, 0, ?, 0, ?,"
-            " '2026-12-01T00:00:00Z', 1)",
+            " '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', 1)",
             FAKE_COMMENTS,
         )
     conn.close()
@@ -143,14 +144,31 @@ def test_report_uses_only_the_given_taxonomy_version(db):
                         " AND taxonomy_sha256 = 'FAKEsha-old'").fetchone()[0] == 1
 
 
-def test_tables_are_append_only(db):
+def test_tags_can_be_deleted_but_never_changed(db):
     tag_comments(db, TAXONOMY, SHA)
     conn = connect(db)
     for table in ("comment_themes", "comment_skin_types", "comment_brands"):
-        with pytest.raises(sqlite3.Error, match="append-only"):
+        with pytest.raises(sqlite3.Error, match="never changed"):
             conn.execute(f"UPDATE {table} SET keyword = 'changed'")
-        with pytest.raises(sqlite3.Error, match="append-only"):
+        with conn:  # retention deletes tags of expired comments
             conn.execute(f"DELETE FROM {table}")
+        assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0] == 0
+    conn.close()
+
+
+def test_pipeline_report_prints_counts_but_no_comment_text(db, capsys):
+    tag_comments(db, TAXONOMY, SHA)
+    conn = sqlite3.connect(db)
+    print_report(conn, SHA, show_examples=False)  # how run_pipeline calls it
+    quiet = capsys.readouterr().out
+    print_report(conn, SHA)  # running the script by hand
+    loud = capsys.readouterr().out
+    conn.close()
+
+    assert "fake serum" in quiet and "Top 3 complaint themes" in quiet  # counts are there
+    for _, text, _ in FAKE_COMMENTS:
+        assert text not in quiet
+    assert "most-liked examples" in loud and "mahnga" in loud
 
 
 def test_audit_sample_is_repeatable_and_never_overwritten(db, tmp_path):

@@ -317,7 +317,8 @@ def test_briefs_table_is_append_only(fake_post, tmp_path):
     db = tmp_path / "FAKE.db"
     generate_brief(db, PACK, "FAKEevidence", CFG, FAKE_KEY)
     conn = connect(db)
-    with pytest.raises(sqlite3.Error, match="append-only"):
+    # the only allowed update is retention's redaction (see tests/test_retention.py)
+    with pytest.raises(sqlite3.Error, match="can only be redacted"):
         conn.execute("UPDATE briefs SET status = 'validated'")
     with pytest.raises(sqlite3.Error, match="append-only"):
         conn.execute("DELETE FROM briefs")

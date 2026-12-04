@@ -3,11 +3,17 @@
 Uses only Python's built-in sqlite3 module. Dates are stored as ISO text
 ("2026-11-22"), booleans as 0/1.
 
-trend_observations, snapshots, trend_metrics, youtube_comments,
-comment_themes, comment_skin_types, comment_brands, opportunity_scores,
-briefs, trends_fetches and pipeline_runs are append-only: once a
-row is saved it is never changed or deleted. Triggers below make the
-database itself refuse any UPDATE or DELETE on those tables.
+trend_observations, snapshots, trend_metrics, opportunity_scores,
+trends_fetches, pipeline_runs, comment_aggregates and retention_log are
+append-only: once a row is saved it is never changed or deleted. Triggers
+below make the database itself refuse any UPDATE or DELETE on those tables.
+
+YouTube retention (30 days, see app/retention.py) needs two exceptions:
+- comment_store is NOT append-only: a re-fetch refreshes a comment, and a
+  comment not seen for 30 days is deleted. comment_themes,
+  comment_skin_types and comment_brands can be deleted (never updated).
+- briefs can only be updated to remove comment text: raw_response may be
+  set to NULL and parsed_json changed; every other column is locked.
 """
 
 import sqlite3
@@ -102,21 +108,53 @@ CREATE TABLE IF NOT EXISTS trend_metrics (
 
 -- One row per comment per keyword. Only the PII-scrubbed text is stored;
 -- no author names or channel fields. The same video could serve two
--- keywords, so the key is (comment_id, keyword).
-CREATE TABLE IF NOT EXISTS youtube_comments (
-    comment_id    TEXT NOT NULL,
-    keyword       TEXT NOT NULL,
-    video_id      TEXT NOT NULL,
-    audience      TEXT,
-    published_at  TEXT NOT NULL,
-    like_count    INTEGER,
-    reply_count   INTEGER,
-    text_clean    TEXT NOT NULL,
-    pii_removed   INTEGER NOT NULL,
-    low_signal    INTEGER NOT NULL,
-    fetched_at    TEXT NOT NULL,
-    run_id        INTEGER NOT NULL,
+-- keywords, so the key is (comment_id, keyword). NOT append-only: a
+-- re-fetch refreshes the row (last_seen_at), and retention deletes rows
+-- not seen for retention_days (YouTube API policy).
+CREATE TABLE IF NOT EXISTS comment_store (
+    comment_id     TEXT NOT NULL,
+    keyword        TEXT NOT NULL,
+    video_id       TEXT NOT NULL,
+    audience       TEXT,
+    published_at   TEXT NOT NULL,
+    like_count     INTEGER,
+    reply_count    INTEGER,
+    text_clean     TEXT NOT NULL,
+    pii_removed    INTEGER NOT NULL,
+    low_signal     INTEGER NOT NULL,
+    first_seen_at  TEXT NOT NULL,
+    last_seen_at   TEXT NOT NULL,
+    run_id         INTEGER NOT NULL,
     PRIMARY KEY (comment_id, keyword)
+);
+
+-- Weekly counts saved by retention BEFORE per-comment tags are deleted,
+-- so the history of themes and brands survives. No comment text.
+CREATE TABLE IF NOT EXISTS comment_aggregates (
+    week_start       TEXT NOT NULL,
+    keyword          TEXT NOT NULL,
+    kind             TEXT NOT NULL CHECK (kind IN ('theme', 'brand')),
+    name             TEXT NOT NULL,
+    comments         INTEGER NOT NULL,
+    share            REAL,
+    useful_comments  INTEGER NOT NULL,
+    taxonomy_sha256  TEXT NOT NULL,
+    saved_at         TEXT NOT NULL,
+    UNIQUE (week_start, keyword, kind, name, taxonomy_sha256)
+);
+
+-- One row per retention run, with what it deleted.
+CREATE TABLE IF NOT EXISTS retention_log (
+    run_at                  TEXT NOT NULL,
+    retention_days          INTEGER NOT NULL,
+    cutoff                  TEXT NOT NULL,
+    aggregate_rows_saved    INTEGER NOT NULL,
+    comments_deleted        INTEGER NOT NULL,
+    theme_rows_deleted      INTEGER NOT NULL,
+    skin_type_rows_deleted  INTEGER NOT NULL,
+    brand_rows_deleted      INTEGER NOT NULL,
+    files_deleted           INTEGER NOT NULL,
+    briefs_redacted         INTEGER NOT NULL
 );
 
 -- One row per collection run (e.g. one run of scripts/collect_comments.py).
@@ -249,6 +287,22 @@ CREATE TABLE IF NOT EXISTS pipeline_runs (
 );
 
 -- Append-only: the database refuses to change or remove saved data.
+CREATE TRIGGER IF NOT EXISTS comment_aggregates_no_update
+BEFORE UPDATE ON comment_aggregates
+BEGIN SELECT RAISE(ABORT, 'comment_aggregates is append-only'); END;
+
+CREATE TRIGGER IF NOT EXISTS comment_aggregates_no_delete
+BEFORE DELETE ON comment_aggregates
+BEGIN SELECT RAISE(ABORT, 'comment_aggregates is append-only'); END;
+
+CREATE TRIGGER IF NOT EXISTS retention_log_no_update
+BEFORE UPDATE ON retention_log
+BEGIN SELECT RAISE(ABORT, 'retention_log is append-only'); END;
+
+CREATE TRIGGER IF NOT EXISTS retention_log_no_delete
+BEFORE DELETE ON retention_log
+BEGIN SELECT RAISE(ABORT, 'retention_log is append-only'); END;
+
 CREATE TRIGGER IF NOT EXISTS trends_fetches_no_update
 BEFORE UPDATE ON trends_fetches
 BEGIN SELECT RAISE(ABORT, 'trends_fetches is append-only'); END;
@@ -265,9 +319,19 @@ CREATE TRIGGER IF NOT EXISTS pipeline_runs_no_delete
 BEFORE DELETE ON pipeline_runs
 BEGIN SELECT RAISE(ABORT, 'pipeline_runs is append-only'); END;
 
-CREATE TRIGGER IF NOT EXISTS briefs_no_update
+-- Briefs: the only allowed UPDATE is redaction (retention): raw_response
+-- set to NULL, parsed_json may change, every other column stays the same.
+CREATE TRIGGER IF NOT EXISTS briefs_redaction_only
 BEFORE UPDATE ON briefs
-BEGIN SELECT RAISE(ABORT, 'briefs is append-only'); END;
+WHEN NEW.raw_response IS NOT NULL
+  OR NEW.brief_id IS NOT OLD.brief_id
+  OR NEW.created_at IS NOT OLD.created_at
+  OR NEW.model IS NOT OLD.model
+  OR NEW.prompt_sha256 IS NOT OLD.prompt_sha256
+  OR NEW.evidence_sha256 IS NOT OLD.evidence_sha256
+  OR NEW.status IS NOT OLD.status
+  OR NEW.errors IS NOT OLD.errors
+BEGIN SELECT RAISE(ABORT, 'briefs can only be redacted (raw_response set to NULL)'); END;
 
 CREATE TRIGGER IF NOT EXISTS briefs_no_delete
 BEFORE DELETE ON briefs
@@ -283,35 +347,19 @@ BEGIN SELECT RAISE(ABORT, 'opportunity_scores is append-only'); END;
 
 CREATE TRIGGER IF NOT EXISTS comment_themes_no_update
 BEFORE UPDATE ON comment_themes
-BEGIN SELECT RAISE(ABORT, 'comment_themes is append-only'); END;
+BEGIN SELECT RAISE(ABORT, 'comment_themes rows can be deleted (retention) but never changed'); END;
 
-CREATE TRIGGER IF NOT EXISTS comment_themes_no_delete
-BEFORE DELETE ON comment_themes
-BEGIN SELECT RAISE(ABORT, 'comment_themes is append-only'); END;
 
 CREATE TRIGGER IF NOT EXISTS comment_skin_types_no_update
 BEFORE UPDATE ON comment_skin_types
-BEGIN SELECT RAISE(ABORT, 'comment_skin_types is append-only'); END;
+BEGIN SELECT RAISE(ABORT, 'comment_skin_types rows can be deleted (retention) but never changed'); END;
 
-CREATE TRIGGER IF NOT EXISTS comment_skin_types_no_delete
-BEFORE DELETE ON comment_skin_types
-BEGIN SELECT RAISE(ABORT, 'comment_skin_types is append-only'); END;
 
 CREATE TRIGGER IF NOT EXISTS comment_brands_no_update
 BEFORE UPDATE ON comment_brands
-BEGIN SELECT RAISE(ABORT, 'comment_brands is append-only'); END;
+BEGIN SELECT RAISE(ABORT, 'comment_brands rows can be deleted (retention) but never changed'); END;
 
-CREATE TRIGGER IF NOT EXISTS comment_brands_no_delete
-BEFORE DELETE ON comment_brands
-BEGIN SELECT RAISE(ABORT, 'comment_brands is append-only'); END;
 
-CREATE TRIGGER IF NOT EXISTS youtube_comments_no_update
-BEFORE UPDATE ON youtube_comments
-BEGIN SELECT RAISE(ABORT, 'youtube_comments is append-only'); END;
-
-CREATE TRIGGER IF NOT EXISTS youtube_comments_no_delete
-BEFORE DELETE ON youtube_comments
-BEGIN SELECT RAISE(ABORT, 'youtube_comments is append-only'); END;
 
 CREATE TRIGGER IF NOT EXISTS trend_observations_no_update
 BEFORE UPDATE ON trend_observations
@@ -339,8 +387,36 @@ BEGIN SELECT RAISE(ABORT, 'trend_metrics is append-only'); END;
 """
 
 
+# Triggers from before the retention change, removed by migrate().
+OLD_TRIGGERS = ["comment_themes_no_delete", "comment_skin_types_no_delete",
+                "comment_brands_no_delete", "briefs_no_update"]
+
+
+def migrate(conn):
+    """One-time move from the old append-only youtube_comments table to
+    comment_store. Safe to run again: it does nothing once done.
+    last_seen_at = fetched_at, because the first fetch is the only time
+    we can prove each comment was seen."""
+    with conn:
+        for name in OLD_TRIGGERS:
+            conn.execute(f"DROP TRIGGER IF EXISTS {name}")
+        old = conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table'"
+                           " AND name = 'youtube_comments'").fetchone()
+        if old:
+            conn.execute(
+                "INSERT OR IGNORE INTO comment_store (comment_id, keyword, video_id, audience,"
+                " published_at, like_count, reply_count, text_clean, pii_removed, low_signal,"
+                " first_seen_at, last_seen_at, run_id)"
+                " SELECT comment_id, keyword, video_id, audience, published_at, like_count,"
+                " reply_count, text_clean, pii_removed, low_signal, fetched_at, fetched_at, run_id"
+                " FROM youtube_comments")
+            conn.execute("DROP TABLE youtube_comments")  # its triggers go with it
+
+
 def connect(db_path):
-    """Open (or create) the database file and make sure all tables exist."""
+    """Open (or create) the database file, make sure all tables exist and
+    apply the one-time migration."""
     conn = sqlite3.connect(db_path)
     conn.executescript(SCHEMA)
+    migrate(conn)
     return conn

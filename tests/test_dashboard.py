@@ -55,8 +55,10 @@ def make_db(tmp_path, brief_sha=None):
                      " comments_fetched, comments_new) VALUES ('youtube_comments',"
                      " '2026-12-02T09:00:00+00:00', 'success', 2, 3, 3)")
         conn.executemany(
-            "INSERT INTO youtube_comments VALUES (?, ?, ?, 'india', '2026-11-01T00:00:00Z', ?, 0,"
-            " ?, 0, ?, '2026-12-02T09:00:00+00:00', 1)",
+            "INSERT INTO comment_store (comment_id, keyword, video_id, audience, published_at,"
+            " like_count, reply_count, text_clean, pii_removed, low_signal, first_seen_at,"
+            " last_seen_at, run_id) VALUES (?, ?, ?, 'india', '2026-11-01T00:00:00Z', ?, 0,"
+            " ?, 0, ?, '2026-12-02T09:00:00+00:00', '2026-12-02T09:00:00+00:00', 1)",
             [("FAKEc1", KW, "FAKEvid1", 5, "FAKE comment one about cost", 0),
              ("FAKEc2", KW, "FAKEvid2", 1, "FAKE comment two from oily skin", 0),
              ("FAKEc3", KW, "FAKEvid2", 0, "FAKE nice", 1)])
@@ -244,3 +246,16 @@ def test_last_pipeline_run(tmp_path):
     pipeline = dashboard.load_data_health(db, date(2026, 12, 4))["pipeline"]
     assert pipeline[["run_id", "stage", "status"]].values.tolist() == [
         [2, "import", "ok"], [2, "score", "skipped"]]
+
+
+def test_data_health_shows_retention(tmp_path):
+    db = make_db(tmp_path)
+    h = dashboard.load_data_health(db, date(2026, 12, 4), retention_days=30)
+    assert h["oldest_comment_age_days"] == 2  # FAKE comments last seen 2026-12-02
+    assert h["retention"].empty  # no retention run yet
+
+    from app.retention import run_retention
+    from datetime import datetime, timezone
+    run_retention(db, tmp_path, 30, "FAKEtax", datetime(2026, 12, 4, tzinfo=timezone.utc))
+    h = dashboard.load_data_health(db, date(2026, 12, 4), retention_days=30)
+    assert h["retention"][["retention_days", "comments_deleted"]].values.tolist() == [[30, 0]]

@@ -35,7 +35,10 @@ def top(pairs, n, total):
     return ", ".join(f"{name} {c} ({c / total:.0%})" for name, c in pairs[:n]) or "-"
 
 
-def print_report(conn, sha):
+def print_report(conn, sha, show_examples=True):
+    """Counts per keyword; with show_examples, also the most-liked example
+    comments. scripts/run_pipeline.py passes False so its logs never hold
+    comment text."""
     report = keyword_report(conn, sha)
     print(f"{'Keyword':<13} {'Comments':>8} {'Untagged':>8}  Top 3 complaint themes")
     for r in report:
@@ -50,6 +53,8 @@ def print_report(conn, sha):
     print("% = share of the keyword's non-low-signal comments. A comment can have several "
           "themes, so shares can add up to more than 100%.")
     print()
+    if not show_examples:
+        return
 
     for r in report:
         for theme, _ in r["themes"][:2]:
@@ -68,7 +73,7 @@ def write_audit_sample(conn, sha, out_path):
         "SELECT t.comment_id, t.keyword, y.text_clean,"
         " GROUP_CONCAT(t.theme || ' (' || t.matched_term || ')', '; ')"
         " FROM comment_themes t"
-        " JOIN youtube_comments y ON y.comment_id = t.comment_id AND y.keyword = t.keyword"
+        " JOIN comment_store y ON y.comment_id = t.comment_id AND y.keyword = t.keyword"
         " WHERE t.taxonomy_sha256 = ? GROUP BY t.comment_id, t.keyword"
         " ORDER BY t.comment_id, t.keyword", (sha,)).fetchall()
     # Fixed seed + fixed row order = the same 50 comments every time.
@@ -84,7 +89,7 @@ def write_audit_sample(conn, sha, out_path):
     return len(sample)
 
 
-def main():
+def main(show_examples=True):
     load_dotenv()
     db_path = sqlite_path_from_url(os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL))
     taxonomy, sha = load_taxonomy(TAXONOMY_PATH)
@@ -98,7 +103,7 @@ def main():
     print()
 
     conn = sqlite3.connect(db_path)
-    print_report(conn, sha)
+    print_report(conn, sha, show_examples)
     out_path = AUDIT_DIR / f"theme_audit_sample_{date.today().isoformat()}.csv"
     n = write_audit_sample(conn, sha, out_path)
     conn.close()

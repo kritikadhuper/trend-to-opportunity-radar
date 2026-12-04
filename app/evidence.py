@@ -130,9 +130,12 @@ def build_evidence(db_path, anchor_keyword="sunscreen", examples_per_theme=2,
             if comment_id in comments:  # same comment already picked for another keyword
                 comments[comment_id]["themes"].append(f"{kw}/{theme}")
                 continue
-            text = conn.execute(
-                "SELECT text_clean FROM youtube_comments WHERE comment_id = ? AND keyword = ?",
-                (comment_id, kw)).fetchone()[0]
+            row = conn.execute(
+                "SELECT text_clean FROM comment_store WHERE comment_id = ? AND keyword = ?",
+                (comment_id, kw)).fetchone()
+            if row is None:  # deleted by retention (not seen for 30 days)
+                continue
+            text = row[0]
             comments[comment_id] = {"evidence_id": f"C:{comment_id}", "comment_id": comment_id,
                                     "keyword": kw, "themes": [f"{kw}/{theme}"], "text": text}
     conn.close()

@@ -6,6 +6,7 @@ import sqlite3
 
 import pytest
 
+import app.collect_comments as cc
 import app.youtube_client as yt
 from app.collect_comments import collect_comments
 from app.db import connect
@@ -152,19 +153,27 @@ def test_rerun_adds_zero_new(fake_api, tmp_path):
     assert first["comments_new"] == 2
     assert (second["comments_new"], second["comments_already_stored"]) == (0, 2)
     conn = sqlite3.connect(db)
-    assert conn.execute("SELECT COUNT(*) FROM youtube_comments").fetchone()[0] == 2
+    assert conn.execute("SELECT COUNT(*) FROM comment_store").fetchone()[0] == 2
     assert conn.execute("SELECT COUNT(*) FROM collection_runs").fetchone()[0] == 2
 
 
-def test_youtube_comments_is_append_only(fake_api, tmp_path):
+def test_refetch_refreshes_the_stored_comment(fake_api, tmp_path, monkeypatch):
     _, by_video = fake_api
-    by_video["FAKEvid"] = [FakeResponse(200, page(["c1"]))]
+    second = page(["c1"])
+    snippet = second["items"][0]["snippet"]["topLevelComment"]["snippet"]
+    snippet["likeCount"] = 99
+    snippet["textOriginal"] = "FAKE comment c1, edited later"
+    by_video["FAKEvid"] = [FakeResponse(200, page(["c1"])), FakeResponse(200, second)]
     db = tmp_path / "FAKE.db"
-    collect_comments({"fake serum": [{"id": "FAKEvid", "audience": "india"}]}, db,
-                     YouTubeClient(api_key=FAKE_KEY), CFG)
+    sources = {"fake serum": [{"id": "FAKEvid", "audience": "india"}]}
+
+    monkeypatch.setattr(cc, "now_utc", lambda: "2026-11-01T09:00:00+00:00")
+    collect_comments(sources, db, YouTubeClient(api_key=FAKE_KEY), CFG)
+    monkeypatch.setattr(cc, "now_utc", lambda: "2026-12-01T09:00:00+00:00")
+    collect_comments(sources, db, YouTubeClient(api_key=FAKE_KEY), CFG)
 
     conn = connect(db)
-    with pytest.raises(sqlite3.Error, match="append-only"):
-        conn.execute("UPDATE youtube_comments SET text_clean = 'changed'")
-    with pytest.raises(sqlite3.Error, match="append-only"):
-        conn.execute("DELETE FROM youtube_comments")
+    rows = conn.execute("SELECT like_count, text_clean, first_seen_at, last_seen_at"
+                        " FROM comment_store").fetchall()
+    assert rows == [(99, "FAKE comment c1, edited later",  # one row, refreshed
+                     "2026-11-01T09:00:00+00:00", "2026-12-01T09:00:00+00:00")]

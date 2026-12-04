@@ -1,9 +1,10 @@
 """Collect public YouTube comments for the curated videos, as one logged run.
 
-For each video: fetch comments -> scrub PII -> mark low-signal -> save the
-new ones in ONE transaction. Comments already stored are skipped, so
-running again adds only comments that are new since last time.
-The raw comment text is never saved, only the scrubbed text.
+For each video: fetch comments -> scrub PII -> mark low-signal -> save in
+ONE transaction. New comments are inserted; comments already stored are
+refreshed (text, like/reply counts, last_seen_at). A comment that is not
+seen again for retention_days is deleted by app/retention.py (YouTube API
+policy). The raw comment text is never saved, only the scrubbed text.
 """
 
 import sqlite3
@@ -14,7 +15,7 @@ from app.db import connect
 from app.pii import scrub
 from app.youtube_client import CommentsDisabledError, YouTubeAPIError
 
-SOURCE = "youtube_comments"
+SOURCE = "youtube_comments"  # the run's source label (not a table name)
 
 
 def now_utc():
@@ -29,33 +30,44 @@ def iter_sources(sources):
 
 
 def save_video(conn, keyword, audience, comments, run_id, phrases):
-    """Save the not-yet-stored comments of one video in ONE transaction.
-    Returns (new_rows, already_stored, low_signal_count)."""
+    """Save one video's comments in ONE transaction: new comments are
+    inserted, comments already stored are REFRESHED (text, counts and
+    last_seen_at), which is what keeps them inside the 30-day retention.
+    Returns (new_rows, refreshed, low_signal_count)."""
     stored = {row[0] for row in conn.execute(
-        "SELECT comment_id FROM youtube_comments WHERE keyword = ?", (keyword,))}
-    fetched_at = now_utc()
-    rows, already, low = [], 0, 0
+        "SELECT comment_id FROM comment_store WHERE keyword = ?", (keyword,))}
+    seen_at = now_utc()
+    new_rows, refreshed, seen, low = [], [], set(), 0
 
     for c in comments:
+        if c["comment_id"] in seen:  # guards against a duplicate across pages
+            continue
+        seen.add(c["comment_id"])
         text_clean, pii_removed = scrub(c["text"])
         low_signal = is_low_signal(c["text"], phrases)
         low += low_signal
         if c["comment_id"] in stored:
-            already += 1
-            continue
-        stored.add(c["comment_id"])  # guards against a duplicate across pages
-        rows.append((c["comment_id"], keyword, c["video_id"], audience, c["published_at"],
-                     c["like_count"], c["reply_count"], text_clean, int(pii_removed),
-                     int(low_signal), fetched_at, run_id))
+            refreshed.append((text_clean, c["like_count"], c["reply_count"], int(pii_removed),
+                              int(low_signal), seen_at, c["comment_id"], keyword))
+        else:
+            new_rows.append((c["comment_id"], keyword, c["video_id"], audience,
+                             c["published_at"], c["like_count"], c["reply_count"], text_clean,
+                             int(pii_removed), int(low_signal), seen_at, seen_at, run_id))
 
     with conn:  # all of this video's comments are saved, or none
         conn.executemany(
-            "INSERT INTO youtube_comments (comment_id, keyword, video_id, audience,"
+            "INSERT INTO comment_store (comment_id, keyword, video_id, audience,"
             " published_at, like_count, reply_count, text_clean, pii_removed, low_signal,"
-            " fetched_at, run_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            rows,
+            " first_seen_at, last_seen_at, run_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            new_rows,
         )
-    return len(rows), already, low
+        conn.executemany(
+            "UPDATE comment_store SET text_clean = ?, like_count = ?, reply_count = ?,"
+            " pii_removed = ?, low_signal = ?, last_seen_at = ?"
+            " WHERE comment_id = ? AND keyword = ?",
+            refreshed,
+        )
+    return len(new_rows), len(refreshed), low
 
 
 def collect_comments(sources, db_path, client, cfg):

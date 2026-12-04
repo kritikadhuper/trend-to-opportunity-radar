@@ -62,6 +62,15 @@ def test_failed_fetch_does_not_block_import(tmp_path):
     calls = []
     s = statuses(run_pipeline(fake_stages(calls, fail={"fetch_trends"}), tmp_path / "FAKE.db"))
     assert s["fetch_trends"][0] == "failed"
+    assert all(s[stage][0] == "ok" for stage in STAGES if stage != "fetch_trends")
+
+
+def test_retention_is_first_and_its_failure_blocks_nothing(tmp_path):
+    assert STAGES[0] == "retention"
+    calls = []
+    s = statuses(run_pipeline(fake_stages(calls, fail={"retention"}), tmp_path / "FAKE.db"))
+    assert s["retention"] == ("failed", "RuntimeError: FAKE retention failure")
+    assert calls == STAGES  # every other stage still ran
     assert all(s[stage][0] == "ok" for stage in STAGES[1:])
 
 
@@ -80,7 +89,7 @@ def test_skip_flag_and_manual_source(tmp_path):
     assert s["collect_comments"] == ("skipped", "skipped: --skip")
     # a user skip is not a failure: dependents run on the existing data
     assert s["tag_themes"][0] == "ok"
-    assert calls == ["import", "compute_metrics", "tag_themes", "score", "brief"]
+    assert calls == ["retention", "import", "compute_metrics", "tag_themes", "score", "brief"]
 
 
 def test_dry_run_calls_nothing_and_saves_nothing(tmp_path, capsys):

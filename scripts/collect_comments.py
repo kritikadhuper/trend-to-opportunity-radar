@@ -34,7 +34,7 @@ def main():
     summary = collect_comments(sources, db_path, YouTubeClient(), cfg)
 
     max_share = cfg["max_low_signal_share"]
-    print(f"{'Keyword':<14} {'Video':<12} {'Fetched':>7} {'New':>5} {'Stored':>6} "
+    print(f"{'Keyword':<14} {'Video':<12} {'Fetched':>7} {'New':>5} {'Refresh':>7} "
           f"{'Low%':>5}  Status")
     for v in summary["videos"]:
         if v["fetched"]:
@@ -45,14 +45,14 @@ def main():
             low_pct, warn = "-", ""
         status = v["status"] if v["status"] == "collected" else v["message"]
         print(f"{v['keyword']:<14} {v['video_id']:<12} {v['fetched']:>7} {v['new']:>5} "
-              f"{v['already_stored']:>6} {low_pct:>5}  {status}{warn}")
+              f"{v['already_stored']:>7} {low_pct:>5}  {status}{warn}")
 
     print()
     print(f"Run {summary['run_id']}: {summary['status']}")
     print(f"Videos:   {summary['videos_seen']} seen, {summary['videos_collected']} collected, "
           f"{summary['videos_skipped']} skipped, {summary['videos_failed']} failed")
     print(f"Comments: {summary['comments_fetched']} fetched, {summary['comments_new']} new, "
-          f"{summary['comments_already_stored']} already stored")
+          f"{summary['comments_already_stored']} already stored (refreshed)")
     print(f"API calls used: {summary['api_calls']} (commentThreads.list)")
 
 
