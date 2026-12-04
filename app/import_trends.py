@@ -1,4 +1,6 @@
-"""Import one manually downloaded Google Trends CSV.
+"""Import one Google Trends CSV: a manual export from trends.google.com, or a
+file written by app/serpapi_trends.py in exactly the same format. Both are
+imported the same way; trends_fetches records which files came from SerpApi.
 
 Turns a wide CSV (one column per keyword) into a list of validated
 TrendObservation rows (one row per week per keyword). Bad cells are

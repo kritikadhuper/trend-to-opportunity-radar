@@ -6,6 +6,10 @@ Read-only: every page opens the database in SQLite's read-only mode, except
 the Upload page, which saves a manually downloaded Google Trends CSV to
 data/raw/ (never overwriting) and runs the normal import.
 
+Each Trends file is labelled with its source: "SerpApi (automated)" only if a
+successful SerpApi fetch wrote it (a row in trends_fetches with the same
+file name and sha256), otherwise "manual download".
+
 The data-loading functions at the top use no Streamlit, so tests can call
 them on a FAKE database. The page functions below them draw the UI.
 """
@@ -113,11 +117,40 @@ def load_opportunities(db_path, theme_names=None):
     return pd.DataFrame(rows), scores
 
 
+SERPAPI_LABEL = "SerpApi (automated)"
+MANUAL_LABEL = "manual download"
+
+
+def table_exists(conn, name):
+    """Older databases may not have newer tables yet (and read-only mode
+    cannot create them)."""
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                        (name,)).fetchone() is not None
+
+
+def trends_files(conn):
+    """Every imported Trends snapshot with its source. A file counts as SerpApi
+    only if trends_fetches holds the same file name AND the same sha256."""
+    if table_exists(conn, "trends_fetches"):
+        source = (f"CASE WHEN f.file_name IS NULL THEN '{MANUAL_LABEL}'"
+                  f" ELSE '{SERPAPI_LABEL}' END")
+        join = (" LEFT JOIN trends_fetches f ON f.file_name = s.source_file"
+                " AND f.file_sha256 = s.file_sha256")
+    else:
+        source, join = f"'{MANUAL_LABEL}'", ""
+    return pd.read_sql_query(
+        f"SELECT s.snapshot_id, s.source_file AS file, s.file_type AS type, s.download_date,"
+        f" s.row_count AS rows, {source} AS source FROM snapshots s{join}"
+        f" ORDER BY s.download_date DESC, s.source_file", conn)
+
+
 def load_trend(db_path, keyword):
     """Weekly series from the keyword's latest single snapshot, plus its newest
     trend_metrics row (same ordering as scoring.latest_trend_metrics)."""
     with closing(open_readonly(db_path)) as conn:
         snapshot_id, weeks, values = latest_single_series(conn, keyword)
+        files = trends_files(conn)
+        source = files.loc[files["snapshot_id"] == snapshot_id, "source"]
         cursor = conn.execute(
             "SELECT * FROM trend_metrics WHERE keyword = ?"
             " ORDER BY computed_at DESC, config_sha256 DESC LIMIT 1", (keyword,))
@@ -125,6 +158,7 @@ def load_trend(db_path, keyword):
         metrics = None if row is None else dict(zip([c[0] for c in cursor.description], row))
     return {
         "snapshot_id": snapshot_id,
+        "source": source.iloc[0] if len(source) else None,
         "series": pd.DataFrame({"week": pd.to_datetime(weeks), "value": values}),
         "metrics": metrics,
         "metrics_match_chart": metrics is not None and metrics["snapshot_id"] == snapshot_id,
@@ -213,12 +247,18 @@ def load_data_health(db_path, today):
         latest_week = conn.execute("SELECT MAX(week_start) FROM trend_observations").fetchone()[0]
         latest_download = conn.execute("SELECT MAX(download_date) FROM snapshots").fetchone()[0]
         latest_fetch = conn.execute("SELECT MAX(fetched_at) FROM youtube_comments").fetchone()[0]
+        files = trends_files(conn)
+        pipeline = (pd.read_sql_query(
+            "SELECT run_id, stage, status, message, started_at, finished_at FROM pipeline_runs"
+            " WHERE run_id = (SELECT MAX(run_id) FROM pipeline_runs) ORDER BY rowid", conn)
+            if table_exists(conn, "pipeline_runs") else pd.DataFrame())
 
     # errors holds one entry per attempt (see app/brief.py).
     briefs["attempts"] = briefs.pop("errors").map(lambda e: len(json.loads(e)))
     download_age = days_since(latest_download, today)
     return {
         "imports": imports, "collections": collections, "briefs": briefs,
+        "trends_files": files.drop(columns="snapshot_id"), "pipeline": pipeline,
         "latest_week": latest_week,
         "latest_download": latest_download, "download_age_days": download_age,
         "latest_fetch": latest_fetch, "fetch_age_days": days_since(latest_fetch, today),
@@ -298,8 +338,8 @@ def page_trends(st, db_path, keywords, legend):
     if trend["snapshot_id"] is None:
         st.warning(f"No single-keyword download for '{keyword}'.")
         return
-    st.caption(f"Weekly Google Trends values from snapshot {trend['snapshot_id']} "
-               "(0-100, scaled to this download's own peak).")
+    st.caption(f"Weekly Google Trends values from snapshot {trend['snapshot_id']}, "
+               f"source: {trend['source'] or '-'} (0-100, scaled to this file's own peak).")
 
     m = trend["metrics"]
     fig = px.line(trend["series"], x="week", y="value")
@@ -404,15 +444,26 @@ def page_data_health(st, db_path):
 
     cols = st.columns(3)
     cols[0].metric("Latest Trends week", h["latest_week"] or "-")
-    cols[1].metric("Latest Trends download", h["latest_download"] or "-",
-                   help="Google Trends downloads are manual.")
+    cols[1].metric("Latest Trends file date", h["latest_download"] or "-",
+                   help="The date in the file name: the SerpApi fetch date or the manual "
+                        "download date. Each file's source is listed below.")
     cols[1].caption(f"{h['download_age_days']} days ago" if h["download_age_days"] is not None else "")
     cols[2].metric("Latest comment fetch", (h["latest_fetch"] or "-")[:10])
     cols[2].caption(f"{h['fetch_age_days']} days ago" if h["fetch_age_days"] is not None else "")
     if h["trends_stale"]:
-        st.warning(f"Trends data is older than {STALE_AFTER_DAYS} days. "
-                   "Download fresh CSVs manually from trends.google.com and upload them.")
+        st.warning(f"Trends data is older than {STALE_AFTER_DAYS} days. Run the pipeline "
+                   "(python -m scripts.run_pipeline, fetches through SerpApi when "
+                   "trends_source: serpapi) or upload a manual download.")
 
+    st.subheader("Last pipeline run")
+    if h["pipeline"].empty:
+        st.caption("No pipeline run yet (python -m scripts.run_pipeline).")
+    else:
+        st.dataframe(h["pipeline"], hide_index=True, width="stretch")
+    st.subheader("Trends files and their source")
+    st.caption(f"'{SERPAPI_LABEL}' = written by a successful SerpApi fetch. "
+               f"'{MANUAL_LABEL}' = downloaded by hand from trends.google.com.")
+    st.dataframe(h["trends_files"], hide_index=True, width="stretch")
     st.subheader("Trends import runs")
     st.dataframe(h["imports"], hide_index=True, width="stretch")
     st.subheader("Comment collection runs")
@@ -425,9 +476,13 @@ def page_data_health(st, db_path):
 
 def page_upload(st, db_path):
     st.header("Upload Trends CSV")
-    st.markdown("Download the CSV **manually** from trends.google.com, name it "
+    st.markdown("Upload a CSV you **downloaded manually** from trends.google.com, named "
                 "`trends_<watchlist_id>_<combined|keyword>_<YYYY-MM-DD>.csv` "
-                "(hyphens for spaces), then upload it here. Existing files are never overwritten.")
+                "(hyphens for spaces). It will be labelled *manual download*. "
+                "Existing files are never overwritten.\n\n"
+                "With `trends_source: serpapi` in config/sources.yaml you don't need this page: "
+                "the pipeline fetches the files through SerpApi and labels them "
+                "*SerpApi (automated)*.")
     uploaded = st.file_uploader("Google Trends CSV", type="csv")
     if uploaded is None or not st.button("Save and import"):
         return

@@ -191,3 +191,56 @@ def test_save_upload(tmp_path):
     with pytest.raises(ValueError, match="expected 'FAKE-watchlist'"):
         dashboard.save_upload("trends_FAKE-other_fake-serum_2026-12-08.csv", b"x", tmp_path,
                               "FAKE-watchlist")
+
+
+def add_fetch(db, file_name, sha):
+    conn = connect(db)
+    with conn:
+        conn.execute("INSERT INTO trends_fetches VALUES (?, ?, 'serpapi', 'fake serum',"
+                     " '2026-12-01T09:00:00+00:00')", (file_name, sha))
+    conn.close()
+
+
+def test_trends_file_source_labels(tmp_path):
+    db = make_db(tmp_path)
+    assert dashboard.load_trend(db, KW)["source"] == "manual download"
+
+    add_fetch(db, "FAKE.csv", "FAKEotherhash")  # same name, different contents
+    assert dashboard.load_trend(db, KW)["source"] == "manual download"
+
+    (tmp_path / "second").mkdir()
+    db2 = make_db(tmp_path / "second")
+    add_fetch(db2, "FAKE.csv", "FAKEhash")  # same name AND same sha256
+    assert dashboard.load_trend(db2, KW)["source"] == "SerpApi (automated)"
+    files = dashboard.load_data_health(db2, date(2026, 12, 4))["trends_files"]
+    assert files.to_dict("records") == [{"file": "FAKE.csv", "type": "single",
+                                         "download_date": "2026-12-01", "rows": 30,
+                                         "source": "SerpApi (automated)"}]
+
+
+def test_source_is_manual_when_database_has_no_trends_fetches_table(tmp_path):
+    db = tmp_path / "FAKE_old.db"
+    conn = sqlite3.connect(db)
+    conn.execute("CREATE TABLE snapshots (snapshot_id, watchlist_id, file_type, download_date,"
+                 " source_file, file_sha256, row_count, dropped_partial_week, imported_in_run)")
+    conn.execute("INSERT INTO snapshots VALUES ('FAKEsnap', 'FAKE-watchlist', 'single',"
+                 " '2026-12-01', 'FAKE.csv', 'FAKEhash', 3, NULL, 1)")
+    conn.commit()
+    conn.close()
+    with dashboard.open_readonly(db) as conn:
+        assert dashboard.trends_files(conn)["source"].tolist() == ["manual download"]
+
+
+def test_last_pipeline_run(tmp_path):
+    db = make_db(tmp_path)
+    assert dashboard.load_data_health(db, date(2026, 12, 4))["pipeline"].empty
+    conn = connect(db)
+    with conn:
+        conn.executemany("INSERT INTO pipeline_runs VALUES (?, ?, ?, ?, 'FAKEstart', 'FAKEend')",
+                         [(1, "import", "failed", "FAKE old"),
+                          (2, "import", "ok", "FAKE new"),
+                          (2, "score", "skipped", "skipped: upstream failed")])
+    conn.close()
+    pipeline = dashboard.load_data_health(db, date(2026, 12, 4))["pipeline"]
+    assert pipeline[["run_id", "stage", "status"]].values.tolist() == [
+        [2, "import", "ok"], [2, "score", "skipped"]]

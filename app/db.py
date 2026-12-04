@@ -4,8 +4,8 @@ Uses only Python's built-in sqlite3 module. Dates are stored as ISO text
 ("2026-11-22"), booleans as 0/1.
 
 trend_observations, snapshots, trend_metrics, youtube_comments,
-comment_themes, comment_skin_types, comment_brands, opportunity_scores
-and briefs are append-only: once a
+comment_themes, comment_skin_types, comment_brands, opportunity_scores,
+briefs, trends_fetches and pipeline_runs are append-only: once a
 row is saved it is never changed or deleted. Triggers below make the
 database itself refuse any UPDATE or DELETE on those tables.
 """
@@ -226,7 +226,45 @@ CREATE TABLE IF NOT EXISTS briefs (
     errors           TEXT NOT NULL
 );
 
+-- One row per Trends CSV written by a SUCCESSFUL SerpApi fetch. A snapshot
+-- whose (source_file, file_sha256) is not here came from a manual download.
+CREATE TABLE IF NOT EXISTS trends_fetches (
+    file_name    TEXT PRIMARY KEY,
+    file_sha256  TEXT NOT NULL,
+    source       TEXT NOT NULL,
+    query        TEXT NOT NULL,
+    fetched_at   TEXT NOT NULL
+);
+
+-- One row per stage per run of scripts/run_pipeline.py, saved when the
+-- stage has finished (so rows never need updating).
+CREATE TABLE IF NOT EXISTS pipeline_runs (
+    run_id       INTEGER NOT NULL,
+    stage        TEXT NOT NULL,
+    status       TEXT NOT NULL CHECK (status IN ('ok', 'failed', 'skipped')),
+    message      TEXT,
+    started_at   TEXT NOT NULL,
+    finished_at  TEXT NOT NULL,
+    PRIMARY KEY (run_id, stage)
+);
+
 -- Append-only: the database refuses to change or remove saved data.
+CREATE TRIGGER IF NOT EXISTS trends_fetches_no_update
+BEFORE UPDATE ON trends_fetches
+BEGIN SELECT RAISE(ABORT, 'trends_fetches is append-only'); END;
+
+CREATE TRIGGER IF NOT EXISTS trends_fetches_no_delete
+BEFORE DELETE ON trends_fetches
+BEGIN SELECT RAISE(ABORT, 'trends_fetches is append-only'); END;
+
+CREATE TRIGGER IF NOT EXISTS pipeline_runs_no_update
+BEFORE UPDATE ON pipeline_runs
+BEGIN SELECT RAISE(ABORT, 'pipeline_runs is append-only'); END;
+
+CREATE TRIGGER IF NOT EXISTS pipeline_runs_no_delete
+BEFORE DELETE ON pipeline_runs
+BEGIN SELECT RAISE(ABORT, 'pipeline_runs is append-only'); END;
+
 CREATE TRIGGER IF NOT EXISTS briefs_no_update
 BEFORE UPDATE ON briefs
 BEGIN SELECT RAISE(ABORT, 'briefs is append-only'); END;

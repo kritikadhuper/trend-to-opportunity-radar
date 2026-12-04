@@ -1,0 +1,10 @@
+# Where Google Trends data comes from.
+#   serpapi: scripts/run_pipeline.py fetches it through SerpApi (key: SERPAPI_API_KEY in .env)
+#   manual:  you download CSVs from trends.google.com and put them in data/raw/
+trends_source: serpapi   # serpapi | manual
+
+serpapi:
+  geo: IN
+  date: today 5-y
+  tz: -330               # India (UTC+5:30), like a browser export made in India
+  timeout_seconds: 30

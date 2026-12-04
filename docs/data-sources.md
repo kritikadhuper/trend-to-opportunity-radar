@@ -11,7 +11,8 @@ accounts (Google Cloud Console, application dates) before committing.
 
 | Source | Type of signal | Access | Status |
 |---|---|---|---|
-| Google Trends CSV | Relative search interest over time | Manual download | In use |
+| Google Trends via SerpApi | Relative search interest over time (same CSV format) | Automated (SerpApi key) | In use when `trends_source: serpapi` |
+| Google Trends CSV | Relative search interest over time | Manual download | Fallback when `trends_source: manual`; older files |
 | Google Trends API (alpha) | Consistently scaled search interest | Automated (if access granted) | Applied, pending: [FILL IN date applied] |
 | YouTube Data API v3 | Public consumer comments on videos | Automated (API key) | API key tested |
 | User-uploaded reviews | Customer feedback supplied by the user | Manual upload | Planned |
@@ -78,8 +79,69 @@ accounts (Google Cloud Console, application dates) before committing.
   on its own scale. The original is kept in data/raw/benchmark/. Replace
   it with a true single-term download at the next refresh.
 
-**Access:** The Google Trends download is **manual, not automated.** The
-CSV is downloaded by hand from the website and saved to `data/raw/`.
+**Access:** Two sources, chosen with `trends_source` in
+`config/sources.yaml`:
+
+- **`serpapi` (automated):** the `fetch_trends` stage of
+  `scripts/run_pipeline.py` fetches the same data through SerpApi (see
+  below) and writes it to `data/raw/` in exactly the manual-export format.
+- **`manual`:** the CSV is downloaded by hand from the website and saved to
+  `data/raw/` (or uploaded on the dashboard's Upload page).
+
+Both are imported the same way. A file counts as automated **only** if a
+successful SerpApi fetch wrote it: each such file gets a row in the
+`trends_fetches` table (file name + sha256). Every other file is labelled a
+manual download. The dashboard's Data health page shows the source of
+every imported file. The files dated 1 Dec 2026 are manual downloads.
+
+### Google Trends via SerpApi
+
+**Source:** SerpApi (serpapi.com), engine `google_trends`, `data_type`
+`TIMESERIES`, `geo` IN, `date` "today 5-y", `tz` -330 (India). Settings
+are in `config/sources.yaml`.
+
+**What we collect:** the same files as the manual download: one per
+watchlist keyword, one for the benchmark (`skin care`) and one combined
+comparison of all 5 keywords, named with the fetch date.
+
+**Caveats:**
+- SerpApi is a **third-party paid service** that retrieves Google Trends
+  results. It is not an official Google API.
+- Quota: the free plan allows 250 searches a month. A full fetch uses 7
+  searches; a file that already exists is skipped with no search, and a
+  repeat of the same search within 1 hour is served from cache for free.
+- The same Trends caveats apply (relative 0–100, rescaled per request,
+  `<1` kept as text, partial last week dropped on import).
+- SerpApi's docs do not say how values below 1 or the week timestamps are
+  returned. The code keeps `value: "<1"` as text and reads the week start
+  from the date range text (it must be a Sunday, or the fetch fails).
+
+**Security:** the key (`SERPAPI_API_KEY` in `.env`) is sent as a query
+parameter, so the request URL and parameters are never printed or logged.
+Errors show only the HTTP status and SerpApi's error message.
+
+**Check against the manual download (niacinamide, 4 Dec 2026).** Before
+switching to SerpApi, its single-keyword niacinamide series was compared
+with the manual CSV of 1 Dec 2026 over the same 261 complete weeks
+(28 Nov 2021 – 22 Nov 2026):
+
+- Raw values: correlation 0.99, mean absolute difference 2.1 points,
+  maximum 16 points. The two series peak in different weeks (SerpApi
+  22 Nov 2026, manual 16 Nov 2025), and Google rescales every request to
+  its own peak, so individual weekly values shift.
+- Trend metrics (`app/metrics.py`, same windows A/B/C, same benchmark
+  snapshot `skin care` 1 Dec 2026, YoY +11.3%):
+
+  | Metric | SerpApi | Manual | Difference |
+  |---|---|---|---|
+  | YoY | +11.4% | +13.4% | −2.0 pts |
+  | Momentum | +6.1% | +8.4% | −2.3 pts |
+  | Excess vs benchmark | +0.1 pts | +2.1 pts | −2.0 pts |
+  | Label | stable | stable | same |
+
+- Gate used: same label, YoY and momentum each within 10 points. Passed.
+  The pipeline only uses these ratios, which cancel out the rescaling,
+  so the raw-value differences do not change the result.
 
 ### Google Trends API (alpha)
 
@@ -88,7 +150,8 @@ July 24, 2025. Unlike the website, the alpha API scales interest
 consistently instead of rescaling 0–100 per request.
 
 - Status: applied, pending. Date applied: **[FILL IN]**
-- Until access is granted, the manual CSV above is the only Trends source.
+- Until access is granted, Trends data comes from SerpApi or the manual
+  CSV above.
 
 ---
 

@@ -2,8 +2,11 @@
 
 Run from the project root:  python -m scripts.import_trends
 
-The CSVs themselves are downloaded MANUALLY from trends.google.com;
-this script only imports files that are already in data/raw/.
+This script only imports files that are already in data/raw/. They come
+from one of two sources (config/sources.yaml trends_source):
+- serpapi: written by the fetch_trends stage of scripts/run_pipeline.py
+  (recorded in trends_fetches)
+- manual: downloaded by hand from trends.google.com
 """
 
 import os

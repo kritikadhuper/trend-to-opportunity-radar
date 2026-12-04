@@ -7,7 +7,7 @@ model: openai/gpt-oss-120b   # largest instruction model in GET /models (3 Dec 2
 temperature: 0.2
 reasoning_effort: low  # gpt-oss reasons privately first; that reasoning uses up max_tokens
 max_tokens: 3000       # 1800 cut the JSON off (finish_reason "length"); prompt ~3900 + 3000 < 8000/min
-max_retries: 1         # 1 retry with the validation errors, then reject
+max_retries: 2         # up to 2 retries with the validation errors, then reject
 retry_wait_seconds: 60 # wait for Groq's per-minute token limit to reset before a retry
 timeout_seconds: 60
 

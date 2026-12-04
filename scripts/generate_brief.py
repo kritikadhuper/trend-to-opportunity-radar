@@ -142,11 +142,12 @@ def write_claim_review(brief, pack, out_path):
     return len(rows)
 
 
-def main():
+def main(argv=None):
+    """argv=None reads the command line; scripts/run_pipeline.py passes []."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true",
                         help="build the evidence pack and prompt only; no API call")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     load_dotenv()
     db_path = sqlite_path_from_url(os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL))
