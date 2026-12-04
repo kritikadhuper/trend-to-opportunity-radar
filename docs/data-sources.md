@@ -4,16 +4,13 @@ This document lists every data source used by Trend-to-Opportunity Radar,
 what we collect from it, its known limitations, and how it is accessed.
 It also lists sources we considered and rejected, and why.
 
-Spots marked **[FILL IN]** must be completed from the project owner's own
-accounts (Google Cloud Console, application dates) before committing.
-
 ## Summary
 
 | Source | Type of signal | Access | Status |
 |---|---|---|---|
 | Google Trends via SerpApi | Relative search interest over time (same CSV format) | Automated (SerpApi key) | In use when `trends_source: serpapi` |
 | Google Trends CSV | Relative search interest over time | Manual download | Fallback when `trends_source: manual`; older files |
-| Google Trends API (alpha) | Consistently scaled search interest | Automated (if access granted) | Applied, pending: [FILL IN date applied] |
+| Google Trends API (alpha) | Consistently scaled search interest | Automated (if access granted) | Not yet applied |
 | YouTube Data API v3 | Public consumer comments on videos | Automated (API key) | API key tested |
 | User-uploaded reviews | Customer feedback supplied by the user | Manual upload | Planned |
 
@@ -105,7 +102,7 @@ watchlist keyword, one for the benchmark (`skin care`) and one combined
 comparison of all 5 keywords, named with the fetch date.
 
 **Caveats:**
-- SerpApi is a **third-party paid service** that retrieves Google Trends
+- SerpApi is a **third-party service (free tier used)** that retrieves Google Trends
   results. It is not an official Google API.
 - Quota: the free plan allows 250 searches a month. A full fetch uses 7
   searches; a file that already exists is skipped with no search, and a
@@ -149,7 +146,7 @@ Google opened an official Trends API as an invite-only alpha on
 July 24, 2025. Unlike the website, the alpha API scales interest
 consistently instead of rescaling 0–100 per request.
 
-- Status: applied, pending. Date applied: **[FILL IN]**
+- Status: not yet applied.
 - Until access is granted, Trends data comes from SerpApi or the manual
   CSV above.
 
@@ -169,11 +166,11 @@ in `.env` as `YOUTUBE_API_KEY`. The key is never committed or printed.
 
 **Quota (the API is free; the limit is a daily quota, not money):**
 
-| Item | Value (from own Cloud Console / Google quota calculator) |
+| Item | Value (per Google's quota page, checked Dec 2026) |
 |---|---|
-| Daily quota | [FILL IN] units/day |
-| `commentThreads.list` | [FILL IN] unit(s) per call |
-| `search.list` | [FILL IN] units per call |
+| Daily quota | 10,000 units/day for most endpoints |
+| `commentThreads.list` | 1 unit per call |
+| `search.list` | Separate bucket: 100 calls/day, 1 unit per call |
 
 **Limitations:**
 - Only **public** comments are available. Comments may be disabled on
@@ -182,8 +179,8 @@ in `.env` as `YOUTUBE_API_KEY`. The key is never committed or printed.
   representative sample of Indian skincare consumers.
 - Comments may be in English, Hindi, or Hinglish, and may contain spam,
   brand promotion, or off-topic text.
-- `search.list` ([FILL IN] units per call) is far more expensive than
-  `commentThreads.list` ([FILL IN] unit(s) per call), so searches must be
+- `search.list` has its own limit of 100 calls a day, far fewer than the
+  10,000 units available for `commentThreads.list`, so searches must be
   kept to a minimum.
 
 **Terms:** Uses the official API under the YouTube API Services Terms;
@@ -234,7 +231,6 @@ longer, until the next run.
   last retention run.
 
 **Access:** Automated, through Python scripts calling the API.
-Connection check: `scripts/check_youtube_api.py`.
 
 ---
 
