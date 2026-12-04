@@ -11,9 +11,11 @@ successful SerpApi fetch wrote it (a row in trends_fetches with the same
 file name and sha256), otherwise "manual download".
 
 The data-loading functions at the top use no Streamlit, so tests can call
-them on a FAKE database. The page functions below them draw the UI.
+them on a FAKE database. The page functions below them draw the UI: top
+tabs, cards and pills styled by the CSS block, tables as plain HTML.
 """
 
+import html
 import json
 import os
 import sqlite3
@@ -32,7 +34,8 @@ import pandas as pd  # noqa: E402
 import yaml  # noqa: E402
 from dotenv import load_dotenv  # noqa: E402
 
-from app.evidence import build_evidence, latest_scores, pack_sha256, plain_theme  # noqa: E402
+from app.evidence import (build_evidence, latest_scores, linked_trend_metrics,  # noqa: E402
+                          pack_sha256, plain_theme)
 from app.import_trends import parse_file_name  # noqa: E402
 from app.metrics import latest_single_series  # noqa: E402
 from app.run_import import run_import  # noqa: E402
@@ -101,9 +104,13 @@ def top_themes_text(top_themes_json, theme_names):
 
 def load_opportunities(db_path, theme_names=None):
     """The latest opportunity_scores row per keyword, ranked, as a display
-    table (rounded text, plain words). `scores` keeps the raw rows."""
+    table (rounded text, plain words). `scores` keeps the raw rows, plus the
+    YoY and excess growth of the exact trend_metrics row each score used."""
     with closing(open_readonly(db_path)) as conn:
         scores = latest_scores(conn)
+        for s in scores:
+            trend = linked_trend_metrics(conn, json.loads(s["trend_metrics_key_json"]))
+            s["yoy_pct"], s["excess_growth_pts"] = (None, None) if trend is None else trend[:2]
     rows = [{"Rank": rank, "Keyword": s["keyword"],
              "Score": one_decimal(s["final_score"]),
              "Confidence": whole(s["confidence"]),
@@ -308,64 +315,272 @@ def save_upload(file_name, data, raw_dir, watchlist_id):
     return path
 
 
+# ---------------------------------------------------------------------- look
+# Tables are drawn as plain HTML (html_table), not st.dataframe: the HTML is
+# in the page itself, so it shows in any browser and tests can read it.
+
+TEAL = "#0F766E"
+TEAL_LIGHT = "#5EADA4"
+TEXT = "#1F2328"
+MUTED = "#6B6F76"
+BORDER = "#E7E5E0"
+SLATE = "#64748B"  # confidence bars: a neutral colour, so they don't read as a second score
+FRESH_DAYS = 7  # data up to 7 days old is green; up to STALE_AFTER_DAYS amber; older red
+
+# Colour of the pill for each label / run status.
+LABEL_PILL = {"rising": "teal", "stable": "grey", "declining": "red", "seasonal": "amber"}
+STATUS_PILL = {"ok": "green", "success": "green", "validated": "green",
+               "failed": "red", "rejected": "red", "skipped": "grey", "running": "amber"}
+
+CSS = f"""
+<style>
+#MainMenu, footer, header[data-testid="stHeader"], [data-testid="stToolbar"],
+[data-testid="stAppDeployButton"], [data-testid="stDecoration"],
+[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"],
+[data-testid="stExpandSidebarButton"] {{ display: none !important; }}
+.block-container {{ padding-top: 1.6rem; max-width: 1280px; }}
+h1 {{ font-size: 1.55rem !important; }}
+h2 {{ font-size: 1.2rem !important; }}
+h3 {{ font-size: 1.02rem !important; }}
+.card, [class*="st-key-card"] {{ background: #FFFFFF; border: 1px solid {BORDER};
+  border-radius: 12px; box-shadow: 0 1px 2px rgba(16,24,40,.04), 0 2px 6px rgba(16,24,40,.05);
+  padding: 16px 18px; }}
+.muted {{ color: {MUTED}; }}
+.small {{ font-size: .82rem; }}
+.header {{ display: flex; justify-content: space-between; align-items: flex-end;
+  flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }}
+.header .title {{ font-size: 1.6rem; font-weight: 700; color: {TEXT}; line-height: 1.2; }}
+.header .subtitle {{ color: {MUTED}; font-size: .92rem; }}
+.pill {{ display: inline-block; padding: 2px 10px; border-radius: 999px; font-size: .76rem;
+  font-weight: 600; margin: 0 4px 4px 0; white-space: nowrap; }}
+.pill-teal {{ background: #CCFBF1; color: #115E59; }}
+.pill-green {{ background: #DCFCE7; color: #166534; }}
+.pill-red {{ background: #FEE2E2; color: #991B1B; }}
+.pill-amber {{ background: #FEF3C7; color: #92400E; }}
+.pill-grey {{ background: #F1F0EC; color: #4B5058; }}
+.pill-outline {{ border: 1px solid {BORDER}; color: {MUTED}; font-weight: 500; background: #fff; }}
+.kpi-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 14px; margin: 6px 0 18px 0; }}
+.kpi-label {{ color: {MUTED}; font-size: .8rem; text-transform: uppercase; letter-spacing: .04em; }}
+.kpi-value {{ font-size: 1.5rem; font-weight: 700; color: {TEXT}; margin: 4px 0 2px 0; }}
+.lvl-green {{ color: #15803D; }} .lvl-amber {{ color: #B45309; }} .lvl-red {{ color: #B91C1C; }}
+.kw-grid {{ display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 14px; margin-bottom: 14px; }}
+.kw-grid > .card {{ display: flex; flex-direction: column; }}  /* grid stretches all to one height */
+.kw-theme {{ margin-top: auto; padding-top: 6px; }}  /* top theme sits at the bottom of every card */
+.kw-growth {{ font-size: .82rem; font-weight: 600; color: {TEXT}; margin-bottom: 8px; }}
+.kw-top {{ display: flex; justify-content: space-between; align-items: center; }}
+.rank {{ color: {MUTED}; font-weight: 700; font-size: .85rem; }}
+.kw-name {{ font-size: 1.05rem; font-weight: 650; margin-top: 6px; }}
+.kw-score {{ font-size: 2.1rem; font-weight: 750; color: {TEAL}; line-height: 1.1; margin: 4px 0; }}
+.kw-score .unit {{ font-size: .85rem; color: {MUTED}; font-weight: 500; }}
+.bar {{ height: 5px; background: #EEEDE8; border-radius: 99px; overflow: hidden; margin: 3px 0 10px 0; }}
+.bar > div {{ height: 100%; background: {SLATE}; border-radius: 99px; }}
+.tbl-wrap {{ overflow-x: auto; }}
+table.tbl {{ width: 100%; border-collapse: collapse; font-size: .84rem; }}
+table.tbl th {{ text-align: left; color: {MUTED}; font-weight: 600; border-bottom: 1px solid {BORDER};
+  padding: 7px 8px; }}
+table.tbl td {{ border-bottom: 1px solid #F1F0EC; padding: 7px 8px; vertical-align: top; }}
+.card-title {{ display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 1.05rem;
+  margin-bottom: 4px; }}
+.quote {{ color: {MUTED}; border-left: 3px solid {BORDER}; padding: 2px 0 2px 10px; margin: 6px 0; }}
+</style>
+"""
+
+
+def esc(value):
+    """Text for HTML: '-' for missing values, special characters escaped."""
+    return "-" if value is None or (not isinstance(value, str) and pd.isna(value)) \
+        else html.escape(str(value))
+
+
+def pill(text, kind="grey"):
+    return f'<span class="pill pill-{kind}">{esc(text)}</span>'
+
+
+def label_pill(label):
+    return pill(plain_label(label), LABEL_PILL.get(label, "grey"))
+
+
+def html_table(df, pill_column=None):
+    """A DataFrame as a plain HTML table. Values in `pill_column` (a run
+    status) are drawn as coloured pills."""
+    head = "".join(f"<th>{esc(c)}</th>" for c in df.columns)
+    rows = []
+    for record in df.itertuples(index=False):
+        cells = "".join(
+            f"<td>{pill(v, STATUS_PILL.get(v, 'grey')) if col == pill_column else esc(v)}</td>"
+            for col, v in zip(df.columns, record))
+        rows.append(f"<tr>{cells}</tr>")
+    return (f'<div class="tbl-wrap"><table class="tbl"><thead><tr>{head}</tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table></div>')
+
+
+def freshness_level(days):
+    """green / amber / red for an age in days (None = no data = red)."""
+    if days is None or days > STALE_AFTER_DAYS:
+        return "red"
+    return "green" if days <= FRESH_DAYS else "amber"
+
+
+def kpi(label, value, sub="", level=None):
+    cls = f"kpi-value lvl-{level}" if level else "kpi-value"
+    return (f'<div class="card"><div class="kpi-label">{esc(label)}</div>'
+            f'<div class="{cls}">{esc(value)}</div><div class="muted small">{esc(sub)}</div></div>')
+
+
+def kpi_row(cards):
+    return f'<div class="kpi-grid">{"".join(cards)}</div>'
+
+
+def trends_source_summary(files):
+    """Source of the newest Trends files (the latest download date): 'SerpApi',
+    'manual' or 'SerpApi + manual'. Rule 9: say which source was actually used."""
+    if files.empty:
+        return "-"
+    latest = files[files["download_date"] == files["download_date"].max()]
+    sources = set(latest["source"])
+    if sources == {SERPAPI_LABEL}:
+        return "SerpApi"
+    if sources == {MANUAL_LABEL}:
+        return "manual"
+    return "SerpApi + manual"
+
+
+def signed(value, unit="%"):
+    """+141.2% / -16.2 pts (sign always shown, 1 decimal); '-' if missing."""
+    return "-" if value is None else f"{value:+.1f}{unit}"
+
+
+def flag_pills(flags_text):
+    """One outline pill per flag, in plain words ('losing share vs category')."""
+    return "".join(pill(FLAG_NAMES.get(f, f.replace("_", " ")), "outline")
+                   for f in (flags_text or "").split(",") if f)
+
+
+def keyword_card(rank, score, theme_names):
+    """One Overview card: rank, label, keyword, score, growth line,
+    confidence bar, flags and top consumer theme."""
+    confidence = max(0, min(100, score["confidence"] or 0))
+    return (
+        f'<div class="card"><div class="kw-top"><span class="rank">#{rank}</span>'
+        f'{label_pill(score["label"])}</div>'
+        f'<div class="kw-name">{esc(score["keyword"])}</div>'
+        f'<div class="kw-score">{one_decimal(score["final_score"])}<span class="unit"> / 100</span></div>'
+        f'<div class="kw-growth">{signed(score.get("yoy_pct"))} YoY · '
+        f'{signed(score.get("excess_growth_pts"), " pts")} vs category</div>'
+        f'<div class="muted small">Confidence {whole(score["confidence"])}</div>'
+        f'<div class="bar"><div style="width:{confidence:.0f}%"></div></div>'
+        f'<div>{flag_pills(score["flags"])}</div>'
+        f'<div class="muted small kw-theme">Top consumer theme: '
+        f'{esc(top_theme(score, theme_names))}</div></div>')
+
+
+def top_theme(score, theme_names):
+    """'acne or breakouts (18.9% of useful comments)' for the keyword's top theme."""
+    top = next((t for t in json.loads(score["top_themes_json"]) if t["share"] is not None), None)
+    if top is None:
+        return "no theme tagged"
+    return f"{plain_theme(top['theme'], theme_names)} ({top['share'] * 100:.1f}% of useful comments)"
+
+
+def plotly_template():
+    """One template for every chart: fonts, colours, margins, light grid."""
+    import plotly.graph_objects as go
+    import plotly.io as pio
+
+    pio.templates["radar"] = go.layout.Template(layout=dict(
+        font=dict(family="Source Sans Pro, Segoe UI, sans-serif", size=13, color=TEXT),
+        colorway=[TEAL, TEAL_LIGHT, "#94A3B8"],
+        margin=dict(l=10, r=20, t=36, b=10),
+        paper_bgcolor="#FFFFFF", plot_bgcolor="#FFFFFF",  # charts sit on white cards
+        title=dict(font=dict(size=14, color=TEXT), x=0, xanchor="left"),
+        xaxis=dict(showgrid=False, zeroline=False, linecolor=BORDER),
+        yaxis=dict(gridcolor="#F0EFEA", zeroline=False),
+    ))
+    pio.templates.default = "plotly_white+radar"
+
+
+def show_chart(st, fig):
+    # theme=None: use the radar template, not Streamlit's own chart theme.
+    st.plotly_chart(fig, theme=None, width="stretch", config={"displayModeBar": False})
+
+
+def keyword_picker(st, keywords, key):
+    return st.segmented_control("Keyword", keywords, default=keywords[0], required=True,
+                                key=key, label_visibility="collapsed")
+
+
 # ---------------------------------------------------------------------- pages
 
-SCORE_COLOR = "#2E6FDB"  # blue
-CONFIDENCE_COLOR = "#E8853D"  # orange
+def header(st, health):
+    source = trends_source_summary(health["trends_files"]) if health else "-"
+    week = (health or {}).get("latest_week") or "-"
+    st.markdown(
+        '<div class="header"><div><div class="title">Trend-to-Opportunity Radar</div>'
+        '<div class="subtitle">Indian D2C skincare · weekly</div></div>'
+        f'<div>{pill("Data as of " + week, "outline")}{pill("Trends source: " + source, "outline")}'
+        '</div></div>', unsafe_allow_html=True)
 
 
-def show_scores_table(st, table, legend):
-    """The ranked table; st.table wraps long text, so top themes show in full."""
-    st.table(table.set_index("Rank"))
-    st.caption(legend)
+def page_overview(st, table, scores, health, legend, theme_names):
+    best = scores[0] if scores else None
+    rising = sum(1 for s in scores if s["label"] == "rising")
+    # Freshness = the older of the Trends file and the comment fetch.
+    ages = [a for a in (health["download_age_days"], health["fetch_age_days"]) if a is not None]
+    age = max(ages) if ages else None
+    st.markdown(kpi_row([
+        kpi("Top opportunity", best["keyword"] if best else "-",
+            f"Score {one_decimal(best['final_score'])} · confidence {whole(best['confidence'])}"
+            if best else ""),
+        kpi("Rising keywords", rising, f"of {len(scores)} keywords"),
+        kpi("Data freshness", "-" if age is None else f"{age} days",
+            f"Trends file {health['latest_download'] or '-'} · comments "
+            f"{(health['latest_fetch'] or '-')[:10]}", freshness_level(age)),
+    ]), unsafe_allow_html=True)
 
+    st.markdown("### Opportunities")
+    st.caption("Scores are calculated by code. Confidence = how much data supports the ranking.")
+    cards = "".join(keyword_card(rank, s, theme_names) for rank, s in enumerate(scores, 1))
+    st.markdown(f'<div class="kw-grid">{cards}</div>', unsafe_allow_html=True)
 
-def page_opportunities(st, table, scores, legend):
-    import plotly.graph_objects as go
-    from plotly.subplots import make_subplots
-
-    st.header("Opportunities")
-    st.info("Scores are calculated by code. Confidence = how much data supports the ranking.")
-    show_scores_table(st, table, legend)
-
-    keywords = [s["keyword"] for s in scores]
-    fig = make_subplots(rows=1, cols=2, shared_yaxes=True,
-                        subplot_titles=("Score (0-100)", "Confidence (0-100)"))
-    fig.add_trace(go.Bar(x=[s["final_score"] for s in scores], y=keywords, orientation="h",
-                         name="Score", marker_color=SCORE_COLOR,
-                         texttemplate="%{x:.1f}", textposition="outside"), row=1, col=1)
-    fig.add_trace(go.Bar(x=[s["confidence"] for s in scores], y=keywords, orientation="h",
-                         name="Confidence", marker_color=CONFIDENCE_COLOR,
-                         texttemplate="%{x:.0f}", textposition="outside"), row=1, col=2)
-    fig.update_xaxes(range=[0, 110])  # room for the value labels next to bars near 100
-    fig.update_yaxes(autorange="reversed")  # rank 1 at the top
-    fig.update_layout(showlegend=False, height=350)
-    st.plotly_chart(fig, width="stretch")
+    with st.expander("All components"):
+        st.markdown(html_table(table), unsafe_allow_html=True)
+        st.caption(legend)
 
 
 def page_trends(st, db_path, keywords, legend):
-    import plotly.express as px
+    import plotly.graph_objects as go
 
-    st.header("Trends")
-    keyword = st.selectbox("Keyword", keywords)
+    keyword = keyword_picker(st, keywords, "trends_keyword")
     trend = load_trend(db_path, keyword)
     if trend["snapshot_id"] is None:
         st.warning(f"No single-keyword download for '{keyword}'.")
         return
-    st.caption(f"Weekly Google Trends values from snapshot {trend['snapshot_id']}, "
-               f"source: {trend['source'] or '-'} (0-100, scaled to this file's own peak).")
-
     m = trend["metrics"]
-    fig = px.line(trend["series"], x="week", y="value")
-    if m:
-        for name, color in [("A", "green"), ("B", "orange"), ("C", "gray")]:
-            start, end = m[f"window_{name}_start"], m[f"window_{name}_end"]
-            if start and end:
-                fig.add_vrect(x0=start, x1=end, fillcolor=color, opacity=0.15, line_width=0,
-                              annotation_text=name, annotation_position="top left")
-    st.plotly_chart(fig, width="stretch")
-    st.caption("A = last 12 complete weeks, B = the 12 weeks before A, "
-               "C = the same weeks as A one year earlier.")
+
+    with st.container(key="card_trend_chart"):
+        series = trend["series"]
+        fig = go.Figure(go.Scatter(x=series["week"], y=series["value"], mode="lines",
+                                   line=dict(color=TEAL, width=2), name=keyword,
+                                   hovertemplate="%{x|%d %b %Y}: %{y}<extra></extra>"))
+        if m:
+            # B's label goes at the bottom: A starts right after B, so two
+            # labels at the top would overlap.
+            windows = [("A", "Last 12 wks", TEAL, 0.10, "top left"),
+                       ("B", "Prior 12 wks", "#94A3B8", 0.14, "bottom left"),
+                       ("C", "Same 12 wks last year", "#D97706", 0.08, "top left")]
+            for name, text, color, opacity, position in windows:
+                start, end = m.get(f"window_{name}_start"), m.get(f"window_{name}_end")
+                if start and end:
+                    fig.add_vrect(x0=start, x1=end, fillcolor=color, opacity=opacity, line_width=0,
+                                  annotation_text=text, annotation_position=position,
+                                  annotation_font=dict(size=11, color=MUTED))
+        fig.update_layout(title=f"Weekly Google Trends interest · {keyword}", height=380,
+                          showlegend=False, yaxis_title="interest (0-100)")
+        show_chart(st, fig)
+        st.caption(f"Snapshot {trend['snapshot_id']} · source: {trend['source'] or '-'} · "
+                   "0-100, scaled to this file's own peak.")
 
     if m is None:
         st.warning("No trend metrics computed for this keyword yet.")
@@ -374,136 +589,164 @@ def page_trends(st, db_path, keywords, legend):
         st.warning(f"Metrics below come from snapshot {m['snapshot_id']}, not the one charted. "
                    "Recompute metrics.")
 
-    def pct(v, unit="%"):
-        return "-" if v is None else f"{v:+.1f}{unit}"
-
-    cols = st.columns(5)
-    cols[0].metric("YoY", pct(m["yoy_pct"]))
-    cols[1].metric("Excess vs benchmark", pct(m["excess_growth_pts"], " pts"))
-    cols[2].metric("Momentum", pct(m["momentum_pct"]))
-    # 2 decimals: it is compared against the 0.6 threshold in config/pipeline.yaml.
-    cols[3].metric("Seasonality strength",
-                   "-" if m["seasonality_strength"] is None else f"{m['seasonality_strength']:.2f}")
-    cols[4].metric("Relative size vs anchor",
-                   "-" if m["relative_size_vs_anchor"] is None
-                   else f"{m['relative_size_vs_anchor'] * 100:.1f}%")
-    st.markdown(f"**Label:** {plain_label(m['label'])} | **Flags:** {plain_flags(m['flags'])}")
-    st.markdown(f"**Reason:** {m['reason']}")
+    st.markdown(kpi_row([
+        kpi("YoY", signed(m["yoy_pct"]), "last 12 wks vs same weeks last year"),
+        kpi("Vs category", signed(m["excess_growth_pts"], " pts"), "YoY minus the category's YoY"),
+        kpi("Momentum", signed(m["momentum_pct"]), "last 12 wks vs prior 12 wks"),
+        # 2 decimals: it is compared against the 0.6 threshold in config/pipeline.yaml.
+        kpi("Seasonality", "-" if m["seasonality_strength"] is None
+            else f"{m['seasonality_strength']:.2f}", "seasonal at 0.6 or above"),
+        kpi("Relative size", "-" if m["relative_size_vs_anchor"] is None
+            else f"{m['relative_size_vs_anchor'] * 100:.1f}%", "of the anchor's search interest"),
+    ]), unsafe_allow_html=True)
+    st.markdown(f'{label_pill(m["label"])}{flag_pills(m["flags"])} <span class="muted small">{esc(m["reason"])}</span>',
+                unsafe_allow_html=True)
     if m["flags"]:
         st.caption(legend)
 
 
 def page_consumer_voice(st, db_path, scores, theme_names):
-    import plotly.express as px
+    import plotly.graph_objects as go
 
-    st.header("Consumer voice")
     by_keyword = {s["keyword"]: s for s in scores}
-    keyword = st.selectbox("Keyword", list(by_keyword))
+    keyword = keyword_picker(st, list(by_keyword), "voice_keyword")
     score = by_keyword[keyword]
     top = [t["theme"] for t in json.loads(score["top_themes_json"])]
     cv = load_consumer_voice(db_path, keyword, score["taxonomy_sha256"], top)
 
     audience = ("India-only audience" if cv["audiences"] == ["india"]
                 else "Audiences: " + ", ".join(cv["audiences"]))
-    st.markdown(f"**{audience}** | **{cv['sources']} sources** (YouTube videos) | "
-                f"**{cv['comments']} useful comments** (low-signal excluded)")
+    videos = f"{cv['sources']} YouTube videos"
+    comments = f"{cv['comments']} useful comments (low-signal excluded)"
+    st.markdown(pill(audience, "outline") + pill(videos, "outline") + pill(comments, "outline"),
+                unsafe_allow_html=True)
 
-    if cv["themes"].empty:
-        st.warning("No theme tags for this keyword.")
-    else:
-        themes = cv["themes"].assign(theme=cv["themes"]["theme"].map(
-            lambda t: plain_theme(t, theme_names)))
-        fig = px.bar(themes, x="share %", y="theme", orientation="h", text_auto=".1f",
-                     title="Share of useful comments mentioning each theme")
-        fig.update_yaxes(autorange="reversed")
-        st.plotly_chart(fig, width="stretch")
+    left, right = st.columns([3, 2])
+    with left, st.container(key="card_voice_themes"):
+        if cv["themes"].empty:
+            st.warning("No theme tags for this keyword.")
+        else:
+            themes = cv["themes"].assign(theme=cv["themes"]["theme"].map(
+                lambda t: plain_theme(t, theme_names)))
+            fig = go.Figure(go.Bar(x=themes["share %"], y=themes["theme"], orientation="h",
+                                   marker_color=TEAL, texttemplate="%{x:.1f}%",
+                                   textposition="outside", cliponaxis=False,
+                                   hovertemplate="%{y}: %{x:.1f}%<extra></extra>"))
+            fig.update_layout(title="Share of useful comments mentioning each theme",
+                              height=60 + 30 * len(themes), xaxis_visible=False)
+            fig.update_yaxes(autorange="reversed", showgrid=False)
+            show_chart(st, fig)
+    with right, st.container(key="card_voice_brands"):
+        if cv["brands"].empty:
+            st.caption("No brand mentions.")
+        else:
+            brands = cv["brands"].head(10)
+            fig = go.Figure(go.Bar(x=brands["comments"], y=brands["brand"], orientation="h",
+                                   marker_color=TEAL_LIGHT, texttemplate="%{x}",
+                                   textposition="outside", cliponaxis=False,
+                                   hovertemplate="%{y}: %{x} comments<extra></extra>"))
+            fig.update_layout(title="Brand mentions (comments)", height=60 + 24 * len(brands),
+                              xaxis_visible=False)
+            fig.update_yaxes(autorange="reversed", showgrid=False)
+            show_chart(st, fig)
+        st.markdown("**Skin types mentioned**")
+        if cv["skin_types"].empty:
+            st.caption("None mentioned.")
+        else:
+            st.markdown("".join(pill(f"{r['skin type']} · {r['share %']:.1f}%", "teal")
+                                for r in cv["skin_types"].to_dict("records")),
+                        unsafe_allow_html=True)
 
-    left, right = st.columns(2)
-    left.subheader("Skin types")
-    left.dataframe(cv["skin_types"], hide_index=True, width="stretch")
-    right.subheader("Brand mentions")
-    right.dataframe(cv["brands"], hide_index=True, width="stretch")
-
-    st.subheader("Example comments per top theme")
+    st.markdown("### Example comments per top theme")
     for theme, texts in cv["examples"].items():
         with st.expander(f"{plain_theme(theme, theme_names)} ({len(texts)} examples)"):
-            for text in texts:
-                st.markdown(f"> {text}")
+            st.markdown("".join(f'<div class="quote">{esc(t)}</div>' for t in texts),
+                        unsafe_allow_html=True)
+
+
+def card_title(text, badge, kind):
+    return f'<div class="card-title">{esc(text)} {pill(badge, kind)}</div>'
 
 
 def page_brief(st, db_path, anchor, llm_cfg, table, legend):
-    st.header("Brief")
     brief = load_latest_brief(db_path, anchor, llm_cfg)
     if brief is None:
         st.warning("No validated brief yet. Run scripts.generate_brief.")
         return
-    st.markdown(f"**Brief id:** {brief['brief_id']} | **Model:** {brief['model']} | "
-                f"**Created:** {brief['created_at']}")
+    st.markdown(f'<div class="muted small">Brief {brief["brief_id"]} · {esc(brief["model"])} · '
+                f'{esc(brief["created_at"][:10])}</div>', unsafe_allow_html=True)
     if not brief["evidence_matches"]:
         st.warning(f"The scores have changed since brief {brief['brief_id']} was generated, "
                    "so it is not shown next to the new numbers. Regenerate the brief.")
         return
-    with st.container(border=True):
-        st.markdown("## Part 1: Measured (calculated by code)")
-        st.markdown("Straight from the `opportunity_scores` table that this brief was "
-                    "generated from. Confidence is a data reliability score, not product quality.")
-        show_scores_table(st, table, legend)
-    with st.container(border=True):
-        st.markdown(brief["part2"])
+    with st.container(key="card_brief_measured"):
+        st.markdown(card_title("Measured (calculated by code)", "code", "grey"),
+                    unsafe_allow_html=True)
+        st.caption("Straight from the opportunity_scores table this brief was generated from. "
+                   "Confidence is a data reliability score, not product quality.")
+        st.markdown(html_table(table), unsafe_allow_html=True)
+        st.caption(legend)
+    with st.container(key="card_brief_ai"):
+        st.markdown(card_title("AI interpretation (validated)", "validated", "teal"),
+                    unsafe_allow_html=True)
+        # Drop the "## Part 2: ..." heading: the card title replaces it.
+        st.markdown(brief["part2"].split("\n", 1)[1])
 
 
-def page_data_health(st, db_path):
-    st.header("Data health")
-    h = load_data_health(db_path, date.today())
-
-    cols = st.columns(3)
-    cols[0].metric("Latest Trends week", h["latest_week"] or "-")
-    cols[1].metric("Latest Trends file date", h["latest_download"] or "-",
-                   help="The date in the file name: the SerpApi fetch date or the manual "
-                        "download date. Each file's source is listed below.")
-    cols[1].caption(f"{h['download_age_days']} days ago" if h["download_age_days"] is not None else "")
-    cols[2].metric("Latest comment fetch", (h["latest_fetch"] or "-")[:10])
-    cols[2].caption(f"{h['fetch_age_days']} days ago" if h["fetch_age_days"] is not None else "")
+def page_data_health(st, h):
+    days = h["retention_days"]
+    age = h["oldest_comment_age_days"]
+    retention = h["retention"]
+    if retention.empty:
+        last_run = kpi("Last retention run", "-", "first stage of the pipeline")
+    else:
+        r = retention.iloc[0]
+        last_run = kpi("Last retention run", r["run_at"][:10],
+                       f"{r['comments_deleted']} comments, {r['files_deleted']} files deleted · "
+                       f"{r['aggregate_rows_saved']} aggregate rows saved")
+    st.markdown(kpi_row([
+        kpi("Trends file", h["latest_download"] or "-",
+            "-" if h["download_age_days"] is None else f"{h['download_age_days']} days old · "
+            f"latest week {h['latest_week'] or '-'}", freshness_level(h["download_age_days"])),
+        kpi("Comments fetched", (h["latest_fetch"] or "-")[:10],
+            "-" if h["fetch_age_days"] is None else f"{h['fetch_age_days']} days ago",
+            freshness_level(h["fetch_age_days"])),
+        kpi("Oldest comment", "-" if age is None else f"{age} days",
+            f"since last refreshed · deleted after {days} days",
+            None if age is None else ("green" if age <= days else "red")),
+        last_run,
+    ]), unsafe_allow_html=True)
     if h["trends_stale"]:
         st.warning(f"Trends data is older than {STALE_AFTER_DAYS} days. Run the pipeline "
                    "(python -m scripts.run_pipeline, fetches through SerpApi when "
                    "trends_source: serpapi) or upload a manual download.")
-
-    st.subheader(f"YouTube retention ({h['retention_days']} days)")
-    age = h["oldest_comment_age_days"]
-    st.metric("Oldest comment (days since last refreshed)", "-" if age is None else age,
-              help="A comment not refreshed by a re-fetch for "
-                   f"{h['retention_days']} days is deleted by the retention stage.")
-    if age is not None and age > h["retention_days"]:
-        st.warning(f"Some comments are older than {h['retention_days']} days. "
+    if age is not None and age > days:
+        st.warning(f"Some comments are older than {days} days. "
                    "Run the pipeline: its first stage (retention) deletes them.")
-    if h["retention"].empty:
-        st.caption("No retention run yet (first stage of python -m scripts.run_pipeline).")
-    else:
-        st.caption("Last retention run:")
-        st.dataframe(h["retention"], hide_index=True, width="stretch")
 
-    st.subheader("Last pipeline run")
+    st.markdown("### Last pipeline run")
     if h["pipeline"].empty:
         st.caption("No pipeline run yet (python -m scripts.run_pipeline).")
     else:
-        st.dataframe(h["pipeline"], hide_index=True, width="stretch")
-    st.subheader("Trends files and their source")
+        st.caption(f"Run {h['pipeline']['run_id'].iloc[0]} · times in UTC")
+        pipeline = h["pipeline"].drop(columns="run_id")
+        for col in ("started_at", "finished_at"):  # '2026-12-04T11:46:02+00:00' -> '2026-12-04 11:46:02'
+            pipeline[col] = pipeline[col].str[:19].str.replace("T", " ")
+        st.markdown(html_table(pipeline, pill_column="status"), unsafe_allow_html=True)
+
+    st.markdown("### Trends files and their source")
     st.caption(f"'{SERPAPI_LABEL}' = written by a successful SerpApi fetch. "
                f"'{MANUAL_LABEL}' = downloaded by hand from trends.google.com.")
-    st.dataframe(h["trends_files"], hide_index=True, width="stretch")
-    st.subheader("Trends import runs")
-    st.dataframe(h["imports"], hide_index=True, width="stretch")
-    st.subheader("Comment collection runs")
-    st.dataframe(h["collections"], hide_index=True, width="stretch")
-    st.subheader("Brief runs")
-    st.dataframe(h["briefs"], hide_index=True, width="stretch")
+    st.markdown(html_table(h["trends_files"]), unsafe_allow_html=True)
+    for title, key in [("Trends import runs", "imports"), ("Comment collection runs", "collections"),
+                       ("Brief runs", "briefs")]:
+        with st.expander(title):
+            st.markdown(html_table(h[key], pill_column="status"), unsafe_allow_html=True)
 
     st.markdown(known_limitations())
 
 
 def page_upload(st, db_path):
-    st.header("Upload Trends CSV")
     st.markdown("Upload a CSV you **downloaded manually** from trends.google.com, named "
                 "`trends_<watchlist_id>_<combined|keyword>_<YYYY-MM-DD>.csv` "
                 "(hyphens for spaces). It will be labelled *manual download*. "
@@ -526,7 +769,7 @@ def page_upload(st, db_path):
                 f"{summary['files_seen']} seen, {summary['files_imported']} imported, "
                 f"{summary['files_skipped']} skipped, {summary['files_failed']} failed | rows: "
                 f"{summary['rows_imported']} imported, {summary['rows_rejected']} rejected")
-    st.dataframe(pd.DataFrame(summary["files"]), hide_index=True, width="stretch")
+    st.markdown(html_table(pd.DataFrame(summary["files"])), unsafe_allow_html=True)
 
     mine = next(f for f in summary["files"] if f["file_name"] == path.name)
     if mine["status"] == "imported":
@@ -540,7 +783,10 @@ def page_upload(st, db_path):
 def main():
     import streamlit as st
 
-    st.set_page_config(page_title="Trend-to-Opportunity Radar", layout="wide")
+    st.set_page_config(page_title="Trend-to-Opportunity Radar", layout="wide",
+                       initial_sidebar_state="collapsed")
+    st.markdown(CSS, unsafe_allow_html=True)
+    plotly_template()
     load_dotenv()
     db_path = sqlite_path_from_url(os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL))
     with open(LLM_CONFIG_PATH, encoding="utf-8") as f:
@@ -550,29 +796,32 @@ def main():
     anchor = watchlist["anchor_keyword"]
     legend = flag_legend(anchor, watchlist["benchmark_keyword"])
 
-    pages = ["Opportunities", "Trends", "Consumer voice", "Brief", "Data health",
-             "Upload Trends CSV"]
-    page = st.sidebar.radio("Page", pages)
-    st.sidebar.caption("Indian D2C skincare. Python calculates; the LLM only explains.")
-
-    if page == "Upload Trends CSV":
+    try:
+        health = load_data_health(db_path, date.today())
+    except (FileNotFoundError, ValueError) as e:
+        health, error = None, str(e)
+    header(st, health)
+    tabs = st.tabs(["Overview", "Trends", "Consumer voice", "Brief", "Data health", "Upload"])
+    with tabs[5]:
         page_upload(st, db_path)
+    if health is None:
+        tabs[0].error(error)
         return
     try:
-        if page == "Data health":
-            page_data_health(st, db_path)
-            return
         table, scores = load_opportunities(db_path, theme_names)
-        if page == "Opportunities":
-            page_opportunities(st, table, scores, legend)
-        elif page == "Trends":
-            page_trends(st, db_path, [s["keyword"] for s in scores], legend)
-        elif page == "Consumer voice":
-            page_consumer_voice(st, db_path, scores, theme_names)
-        elif page == "Brief":
-            page_brief(st, db_path, anchor, llm_cfg, table, legend)
     except (FileNotFoundError, ValueError) as e:
-        st.error(str(e))
+        tabs[0].error(str(e))
+        return
+    with tabs[0]:
+        page_overview(st, table, scores, health, legend, theme_names)
+    with tabs[1]:
+        page_trends(st, db_path, [s["keyword"] for s in scores], legend)
+    with tabs[2]:
+        page_consumer_voice(st, db_path, scores, theme_names)
+    with tabs[3]:
+        page_brief(st, db_path, anchor, llm_cfg, table, legend)
+    with tabs[4]:
+        page_data_health(st, health)
 
 
 if __name__ == "__main__":

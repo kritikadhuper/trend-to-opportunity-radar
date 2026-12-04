@@ -248,6 +248,93 @@ def test_last_pipeline_run(tmp_path):
         [2, "import", "ok"], [2, "score", "skipped"]]
 
 
+def add_pipeline_and_retention(db, data_dir):
+    """FAKE pipeline_runs rows and one real retention run on the FAKE database."""
+    from datetime import datetime, timezone
+
+    from app.retention import run_retention
+    conn = connect(db)
+    with conn:
+        conn.executemany("INSERT INTO pipeline_runs VALUES (1, ?, ?, ?, 'FAKEstart', 'FAKEend')",
+                         [("retention", "ok", "FAKE ok"), ("brief", "failed", "FAKE failure"),
+                          ("score", "skipped", "skipped: upstream failed")])
+    conn.close()
+    run_retention(db, data_dir, 30, "FAKEtax", datetime(2026, 12, 4, tzinfo=timezone.utc))
+
+
+def test_every_loader_returns_rows_on_fake_db(tmp_path):
+    db = make_db(tmp_path)
+    add_pipeline_and_retention(db, tmp_path)
+
+    table, scores = dashboard.load_opportunities(db, {"price": "price"})
+    assert len(table) == len(scores) == 1
+    assert len(dashboard.load_trend(db, KW)["series"]) == 30
+    cv = dashboard.load_consumer_voice(db, KW, "FAKEtax", ["price"])
+    assert not cv["themes"].empty and not cv["brands"].empty and not cv["skin_types"].empty
+    assert dashboard.load_latest_brief(db, "sunscreen", LLM_CFG)["part2"]
+    h = dashboard.load_data_health(db, date(2026, 12, 4), retention_days=30)
+    for key in ("imports", "collections", "briefs", "trends_files", "pipeline", "retention"):
+        assert len(h[key]) >= 1, key
+
+
+def test_html_table_shows_every_row_escaped_with_status_pills():
+    import pandas as pd
+    df = pd.DataFrame({"stage": ["import", "<b>brief</b>"], "status": ["ok", "failed"],
+                       "rows": [3, None]})
+    out = dashboard.html_table(df, pill_column="status")
+    assert out.count("<tr>") == 3  # header + 2 rows
+    assert "&lt;b&gt;brief&lt;/b&gt;" in out and "<b>brief</b>" not in out
+    assert 'pill-green">ok<' in out and 'pill-red">failed<' in out
+    assert "<td>-</td>" in out  # missing value
+
+
+def test_keyword_card_growth_line_and_flag_pills(tmp_path):
+    _, scores = dashboard.load_opportunities(make_db(tmp_path), {"price": "price"})
+    # from the exact trend_metrics row the score was built from
+    assert (scores[0]["yoy_pct"], scores[0]["excess_growth_pts"]) == (25.0, 12.0)
+    card = dashboard.keyword_card(1, scores[0], {"price": "price"})
+    assert "+25.0% YoY · +12.0 pts vs category" in card
+
+    flagged = dict(scores[0], flags="losing_share,small_term", yoy_pct=-4.66,
+                   excess_growth_pts=None)
+    card = dashboard.keyword_card(5, flagged, {"price": "price"})
+    assert 'pill-outline">losing share vs category<' in card
+    assert 'pill-outline">small search base<' in card
+    assert "-4.7% YoY · - vs category" in card  # signed, 1 decimal; missing shown as '-'
+
+
+def test_freshness_level_and_source_summary():
+    import pandas as pd
+    assert [dashboard.freshness_level(d) for d in (0, 7, 8, 9, 10, None)] == [
+        "green", "green", "amber", "amber", "red", "red"]
+    files = pd.DataFrame({"download_date": ["2026-12-04", "2026-12-04", "2026-12-01"],
+                          "source": [dashboard.SERPAPI_LABEL, dashboard.SERPAPI_LABEL,
+                                     dashboard.MANUAL_LABEL]})
+    assert dashboard.trends_source_summary(files) == "SerpApi"  # only the newest files count
+    files.loc[1, "source"] = dashboard.MANUAL_LABEL
+    assert dashboard.trends_source_summary(files) == "SerpApi + manual"
+    assert dashboard.trends_source_summary(files.iloc[2:]) == "manual"
+
+
+def test_app_renders_every_tab_on_fake_db(tmp_path, monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    db = make_db(tmp_path)
+    add_pipeline_and_retention(db, tmp_path)
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db.as_posix()}")
+
+    at = AppTest.from_file(str(dashboard.PROJECT_ROOT / "app" / "dashboard.py"),
+                           default_timeout=60).run()
+    assert not at.exception
+    assert [t.label for t in at.tabs] == ["Overview", "Trends", "Consumer voice", "Brief",
+                                         "Data health", "Upload"]
+    page = "\n".join(m.value for m in at.markdown)
+    assert "Trend-to-Opportunity Radar" in page and "Trends source: manual" in page
+    assert '<div class="kw-name">fake serum</div>' in page  # the keyword card
+    assert "<table" in page and "<td>fake serum</td>" in page  # "All components" table
+    assert 'pill-green">ok<' in page and 'pill-red">failed<' in page  # pipeline statuses
+    assert "Last retention run" in page and "2026-12-04" in page
+
+
 def test_data_health_shows_retention(tmp_path):
     db = make_db(tmp_path)
     h = dashboard.load_data_health(db, date(2026, 12, 4), retention_days=30)

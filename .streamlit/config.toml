@@ -3,3 +3,11 @@ address = "localhost"
 
 [browser]
 gatherUsageStats = false
+
+[theme]
+base = "light"
+backgroundColor = "#FAFAF7"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#1F2328"
+primaryColor = "#0F766E"
+font = "sans serif"
